@@ -17,7 +17,7 @@ function startQuiz(quiz, dejaRepondu = []) {
 
 // ── Fabrication du HTML (fonctions pures, testées) ──
 // Règle dure : tout texte d'une question (écrit par l'IA ou un générateur) est échappé.
-// Seule exception : la figure SVG (q.fig), produite uniquement par figures-maths.js, jamais par l'IA.
+// Seule exception : la figure SVG (q.fig), dessinée uniquement par l'appli (figures-maths.js, figures-geometrie.js) : l'IA ne donne que des mesures.
 
 // Zone de réponse propre à chaque type de question.
 function zoneReponseHtml(q) {

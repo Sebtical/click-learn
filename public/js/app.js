@@ -246,6 +246,10 @@ function renderHome() {
           <span class="action-art">${illustration('exercice', '<span class="emoji">📸</span>')}</span>
           <span><strong>Corriger un exercice</strong><small>Photo de ton exercice, je t'explique tes erreurs.</small></span>
         </button>
+        <button id="devoirs-btn" class="action-card">
+          <span class="action-art"><span class="emoji">📝</span></span>
+          <span><strong>Devoirs blancs de maths</strong><small>Un vrai sujet à faire sur feuille, puis noté sur 20.</small></span>
+        </button>
         ${state.lessons.length ? `<button id="lessons-btn" class="action-card">
           <span class="action-art"><span class="emoji">📚</span></span>
           <span><strong>Mes cours (${state.lessons.length})</strong><small>Retrouve les cours que tu as ajoutés.</small></span>
@@ -275,6 +279,7 @@ function renderHome() {
   });
   document.getElementById('capture-btn').addEventListener('click', renderCaptureLesson);
   document.getElementById('exercise-btn').addEventListener('click', renderExerciseCapture);
+  document.getElementById('devoirs-btn').addEventListener('click', renderDevoirs);
   document.getElementById('edit-config').addEventListener('click', renderSetup);
   const lessonsBtn = document.getElementById('lessons-btn');
   if (lessonsBtn) lessonsBtn.addEventListener('click', renderLessonsList);
@@ -501,6 +506,7 @@ function renderLessonContent(subject, theme) {
       <h1>📖 ${theme.titre}</h1>
       <p class="tag">${subject}</p>
       <div class="cours-content">${paragraphs}</div>
+      ${(theme.figures || []).map(f => `<div class="fig">${figureGeometrie(f)}</div>`).join('')}
       <div class="actions">
         <button id="quiz-btn">Faire un quiz sur ce chapitre</button>
         <button id="back-home" class="secondary">Retour</button>

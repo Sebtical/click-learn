@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
-const SCRIPTS = ['storage', 'api', 'prompts', 'habillage', 'quizkit', 'figures-maths', 'generators-maths', 'generators-francais', 'localquiz', 'sync', 'parent', 'quiz', 'cours', 'carte', 'notifications', 'defis'];
+const SCRIPTS = ['storage', 'api', 'prompts', 'habillage', 'quizkit', 'figures-maths', 'figures-geometrie', 'generators-maths', 'generators-francais', 'localquiz', 'sync', 'parent', 'quiz', 'cours', 'carte', 'notifications', 'defis', 'devoirs'];
 const bacASable = vm.createContext({
   console, setTimeout, atob,
   navigator: {}, // navigateur sans service worker : comme Safari quand l'appli n'est pas installée
@@ -836,4 +836,115 @@ test("seuls les chapitres capables de fournir des questions sans figure sont pro
     assert.ok(questions.length >= 5, `${c.matiere} ${c.theme.id}`);
     assert.ok(questions.every(q => !q.fig));
   }
+});
+
+// ── Figures de géométrie ──
+test('les figures possibles sont dessinées, les impossibles refusées', () => {
+  const figure = appli('figureGeometrie');
+  for (const f of [
+    { type: 'triangle', cotes: [3, 4, 5], affiche: ['AB', 'CB'], inconnue: 'CA', angleDroit: 'B' },
+    { type: 'triangle', angles: [70, 50, 60], affiche: ['A'], inconnue: 'C' },
+    { type: 'triangle', cotes: [5, 5, 3], cotesEgaux: ['AB', 'BC'] },
+    { type: 'triangle-hauteur', base: 8, hauteur: 5, pied: 3 },
+    { type: 'rectangle', longueur: 8.5, largeur: 5, unite: 'm' },
+    { type: 'parallelogramme', base: 8, cote: 5, hauteur: 4, affiche: ['base', 'hauteur'] },
+    { type: 'parallelogramme', base: 8, cote: 5, angle: 120, affiche: ['angle'], centre: true },
+    { type: 'cercle', rayon: 4, affiche: 'diametre' }, { type: 'paralleles', angle: 65, cherche: 'correspondants' },
+    { type: 'pave', longueur: 8, largeur: 5, hauteur: 4.5 }, { type: 'cylindre', rayon: 3, hauteur: 10 },
+    { type: 'quadrillage', largeur: 10, hauteur: 8, points: [{ nom: 'A', x: 1, y: 1 }, { nom: 'B', x: 4, y: 1 }, { nom: 'C', x: 2, y: 5 }], polygone: ['A', 'B', 'C'] }
+  ]) {
+    const svg = figure(f);
+    assert.ok(svg?.startsWith('<svg') && !/NaN|undefined|Infinity/.test(svg), JSON.stringify(f));
+  }
+  for (const f of [
+    null, { type: 'constructor' }, { type: 'inconnu' },
+    { type: 'triangle', cotes: [2, 3, 9] }, { type: 'triangle', cotes: [2, 3, 5] }, { type: 'triangle', cotes: [4, 5, 6], angleDroit: 'A' },
+    { type: 'triangle', angles: [70, 50, 70] }, { type: 'triangle', cotes: [4, 5, 6], cotesEgaux: ['AB', 'BC'] },
+    { type: 'triangle', cotes: [3, 4, 5], affiche: ['AZ'] }, { type: 'triangle', cotes: [3, 4, 5], noms: ['<b>', 'B', 'C'] },
+    { type: 'parallelogramme', base: 8, cote: 5, hauteur: 6 }, { type: 'rectangle', longueur: '8', largeur: 5 },
+    { type: 'rectangle', longueur: 8, largeur: 5, unite: '<img>' }, { type: 'paralleles', angle: 60, cherche: 'toString' },
+    { type: 'quadrillage', largeur: 10, hauteur: 8, points: [{ nom: 'A', x: 99, y: 1 }] }
+  ]) assert.equal(figure(f), null, JSON.stringify(f));
+});
+
+test("une question de l'IA reçoit la figure dessinée par l'appli, ou est écartée si la figure est impossible", () => {
+  const prepare = appli('questionDepuisIA');
+  const q = prepare({ type: 'num', enonce: 'e', answer: 60, fig: '<script>', figure: { type: 'triangle', angles: [70, 50, 60] } });
+  assert.ok(q.fig.startsWith('<svg') && !q.fig.includes('script') && !('figure' in q));
+  assert.equal(prepare({ type: 'num', enonce: 'e', answer: 1, figure: { type: 'triangle', cotes: [1, 1, 9] } }), null);
+});
+
+test('les nouveaux chapitres de géométrie donnent toujours une figure et une réponse possible', () => {
+  const G = appli('G_MATHS');
+  for (const theme of ['triangles', 'paralleles', 'parallelogrammes']) for (const g of G[theme]) for (const hard of [false, true]) for (let n = 0; n < NB_TIRAGES; n++) {
+    const q = g(hard);
+    if ('fig' in q) assert.ok(q.fig?.startsWith('<svg'), `${theme} : ${q.enonce}`);
+    if (q.type === 'num') assert.ok(q.answer > 0);
+  }
+  for (const t of appli('THEMES_MATHS')) for (const f of t.figures || []) assert.ok(appli('figureGeometrie')(f), t.id);
+});
+
+// ── Devoirs blancs ──
+const sujetType = () => ({ titre: 'Triangles', exercices: [
+  { titre: 'Échauffement', enonce: 'Soit ABC.', figure: { type: 'triangle', angles: [70, 50, 60] }, questions: [{ texte: 'Calcule C.', notion: 'angles', points: 8, corrige: '60°' }] },
+  { titre: 'Problème', enonce: 'Un champ.', questions: [{ texte: 'Justifie.', notion: 'aires', points: 12, corrige: 'Donc 40 m²' }] }
+] });
+const corrigeType = (p1, p2, extra = {}) => ({ questions: [{ id: 'E1Q1', lu: '60', lisible: true, points: p1, raisonnement: 'ok', calcul: 'inventé', commentaire: 'bien' }, { id: 'E2Q1', lu: 'x', lisible: true, points: p2, commentaire: 'c', ...extra }], conseilsRedaction: ['Écris « Donc »'] });
+
+test('un sujet incomplet ou à la figure impossible est refusé', () => {
+  const valider = appli('validerSujet');
+  assert.equal(appli('totalDevoir')(valider(sujetType()).exercices), 20);
+  for (const abimer of [s => { s.exercices = []; }, s => { s.exercices[0].questions = []; }, s => { s.exercices[0].questions[0].points = 'x'; },
+    s => { s.exercices[0].questions[0].corrige = ''; }, s => { s.exercices[0].figure.angles = [90, 90, 90]; }]) {
+    const s = sujetType(); abimer(s);
+    assert.equal(valider(s), null);
+  }
+});
+
+test("la note est calculée par l'appli, bornée au barème, et refusée s'il manque une question", () => {
+  const valider = appli('validerCorrection'), { exercices } = appli('validerSujet')(sujetType());
+  const c = valider(corrigeType(99, 6.2), exercices);
+  assert.equal(c.note, 14); // 8 (borné) + 6
+  assert.equal(c.questions[0].calcul, null, 'critère inconnu écarté');
+  assert.equal(valider(corrigeType(-5, 0), exercices).note, 0);
+  assert.equal(valider({ questions: corrigeType(1, 1).questions.slice(0, 1) }, exercices), null);
+  assert.equal(valider(null, exercices), null);
+  assert.equal(valider(corrigeType(8, 12, { lisible: false }), exercices).questions[1].points, 0, 'illisible : pas de points devinés');
+  const moitie = exercices.slice(0, 1);
+  assert.equal(valider(corrigeType(4, 0), moitie).note, 10, 'barème sur 8 ramené sur 20');
+});
+
+test("le sujet cache le corrigé, et tous les textes de l'IA sont échappés", () => {
+  const s = sujetType();
+  s.titre = s.exercices[0].enonce = s.exercices[0].questions[0].texte = s.exercices[0].titre = PIEGE;
+  const devoir = { id: 'd', duree: 30, ...appli('validerSujet')(s) };
+  const sujet = appli('sujetHtml')(devoir);
+  assert.ok(!sujet.includes('<img src=x') && !sujet.includes('Donc 40 m²'));
+  const brut = corrigeType(8, 3, { commentaire: PIEGE, lu: PIEGE });
+  brut.pointsForts = [PIEGE];
+  const html = appli('correctionDevoirHtml')(devoir, appli('validerCorrection')(brut, devoir.exercices));
+  assert.ok(!html.includes('<img src=x') && html.includes('11 / 20') && html.includes('Donc 40 m²'));
+});
+
+test("un devoir corrigé donne une réponse par question à l'espace parent", () => {
+  const devoir = { id: 'd1', ...appli('validerSujet')(sujetType()) };
+  const t = appli('tentativesDevoir')(devoir, appli('validerCorrection')(corrigeType(8, 5), devoir.exercices), '2026-12-17');
+  assert.deepEqual([...t.map(x => [x.correct, x.type, x.quizId].join())], ['true,devoir,d1', 'false,devoir,d1']);
+  assert.equal(t[1].bonneReponse, 'Donc 40 m²');
+});
+
+test('un sujet refusé à la relecture est refait une fois, puis abandonné', async () => {
+  const scenario = async reponses => {
+    const demandes = [];
+    bacASable.state = { accessCode: 'c', profile: { niveau: '5ème' } };
+    bacASable.fetch = async (url, o) => { demandes.push(JSON.parse(o.body)); return new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(reponses.shift()) }] })); };
+    const resultat = await appli('creerSujet')([{ titre: 't', resume: 'r', notions: [] }], 30, 'entrainement').catch(e => e);
+    return { demandes, resultat };
+  };
+  const ko = { ok: false, problemes: ['corrigé faux'] };
+  const refait = await scenario([sujetType(), ko, sujetType(), { ok: true }]);
+  assert.equal(refait.resultat.titre, 'Triangles');
+  assert.ok(refait.demandes.every(d => d.tache === 'devoir'));
+  assert.ok(refait.demandes[2].messages[0].content.includes('corrigé faux'));
+  assert.match((await scenario([sujetType(), ko, sujetType(), ko])).resultat.message, /erreur/);
 });

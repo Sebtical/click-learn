@@ -62,7 +62,8 @@ Additionner des nombres décimaux : on aligne bien les virgules les unes sous le
 
 Le centre O est son propre symétrique : il ne bouge pas dans la transformation.
 
-La symétrie centrale conserve les longueurs, les angles et les aires : la figure obtenue est superposable à la figure de départ (elle est juste "retournée" par rapport au centre).`
+La symétrie centrale conserve les longueurs, les angles et les aires : la figure obtenue est superposable à la figure de départ (elle est juste "retournée" par rapport au centre).`,
+    figures: [{ type: 'quadrillage', largeur: 12, hauteur: 8, points: [{ nom: 'A', x: 1, y: 2 }, { nom: 'B', x: 5, y: 1 }, { nom: 'C', x: 3, y: 4 }, { nom: 'O', x: 6, y: 4 }, { nom: "A'", x: 11, y: 6 }, { nom: "B'", x: 7, y: 7 }, { nom: "C'", x: 9, y: 4 }], polygone: ['A', 'B', 'C'], segments: [["A'", "B'"], ["B'", "C'"], ["C'", "A'"]] }]
   },
   {
     id: 'angles', titre: 'Angles',
@@ -75,6 +76,45 @@ Deux angles complémentaires ont une somme de 90°.
 Deux angles supplémentaires ont une somme de 180°.
 
 Pour trouver la mesure du second angle quand on connaît le premier, on soustrait la mesure connue à 90° (complémentaires) ou à 180° (supplémentaires).`
+  },
+  {
+    id: 'triangles', titre: 'Triangles',
+    resume: 'Calculer un angle dans un triangle et savoir si un triangle est constructible.',
+    notions: ['somme des angles d\'un triangle', 'triangle isocèle', 'inégalité triangulaire'],
+    cours: `Dans un triangle, la somme des mesures des trois angles est toujours égale à 180°. Pour trouver le troisième angle : 180° − (premier angle + deuxième angle).
+
+Un triangle isocèle a deux côtés de même longueur. Ses deux angles à la base ont la même mesure. Un triangle équilatéral a trois côtés égaux et trois angles de 60°.
+
+Inégalité triangulaire : un triangle est constructible si la plus grande longueur est inférieure à la somme des deux autres. Si elle est égale à cette somme, les trois points sont alignés.
+
+Comment rédiger ? « Dans un triangle, la somme des angles est égale à 180°. Or l'angle A mesure 70° et l'angle B mesure 50°. Donc l'angle C mesure 180 − (70 + 50) = 60°. »`,
+    figures: [{ type: 'triangle', angles: [70, 50, 60], affiche: ['A', 'B'], inconnue: 'C' }]
+  },
+  {
+    id: 'paralleles', titre: 'Angles et droites parallèles',
+    resume: 'Reconnaître des angles alternes-internes, correspondants ou opposés, et les calculer.',
+    notions: ['angles alternes-internes', 'angles correspondants', 'angles opposés par le sommet'],
+    cours: `Deux angles opposés par le sommet ont toujours la même mesure.
+
+Quand deux droites sont coupées par une sécante, on repère des angles alternes-internes (entre les deux droites, de part et d'autre de la sécante) et des angles correspondants (du même côté de la sécante, placés de la même façon).
+
+Si les deux droites sont parallèles, alors les angles alternes-internes ont la même mesure, et les angles correspondants ont la même mesure.
+
+Réciproquement, si deux angles alternes-internes (ou correspondants) ont la même mesure, alors les deux droites sont parallèles.`,
+    figures: [{ type: 'paralleles', angle: 60, cherche: 'alternes-internes' }, { type: 'paralleles', angle: 60, cherche: 'correspondants' }]
+  },
+  {
+    id: 'parallelogrammes', titre: 'Parallélogrammes',
+    resume: 'Utiliser les propriétés du parallélogramme, calculer son périmètre et son aire.',
+    notions: ['propriétés du parallélogramme', 'périmètre du parallélogramme', 'aire du parallélogramme'],
+    cours: `Un parallélogramme est un quadrilatère dont les côtés opposés sont parallèles.
+
+Ses côtés opposés ont la même longueur. Ses angles opposés ont la même mesure. Deux angles qui se suivent sont supplémentaires (leur somme fait 180°).
+
+Ses diagonales se coupent en leur milieu : ce point est le centre de symétrie du parallélogramme.
+
+Aire du parallélogramme = base × hauteur. Attention : la hauteur est perpendiculaire à la base, ce n'est pas le côté penché.`,
+    figures: [{ type: 'parallelogramme', base: 8, cote: 5, centre: true }, { type: 'parallelogramme', base: 8, cote: 5, hauteur: 4, affiche: ['base', 'cote', 'hauteur'] }]
   },
   {
     id: 'aires', titre: 'Aires et périmètres',
@@ -103,6 +143,11 @@ Le résultat s'exprime en unités "cube" (cm³, m³...).`
 Lire des données dans une série : le maximum est la plus grande valeur, le minimum est la plus petite.`
   }
 ];
+
+// Ajoute à une question sa figure, dessinée à partir de ses mesures (figures-geometrie.js).
+function avecFigure(question, description) {
+  return { ...question, fig: figureGeometrie(description) };
+}
 
 const G_MATHS = {
   relatifs: [
@@ -290,6 +335,73 @@ const G_MATHS = {
       q.fig = angleSVG(mesure);
       return q;
     }
+  ],
+
+  triangles: [
+    hard => {
+      const a = ri(hard ? 23 : 5, hard ? 80 : 16) * (hard ? 1 : 5), b = ri(hard ? 23 : 5, hard ? 80 : 16) * (hard ? 1 : 5);
+      return avecFigure(numQ('triangles : somme des angles', 'Quelle est la mesure de l\'angle C, en degrés ?', 180 - a - b,
+        'Dans un triangle, la somme des trois angles est toujours égale à 180°. Commence par additionner les deux angles connus.', '°'),
+      { type: 'triangle', angles: [a, b, 180 - a - b], affiche: ['A', 'B'], inconnue: 'C' });
+    },
+    hard => {
+      const base = hard ? ri(25, 75) : ri(5, 15) * 5, sommet = 180 - 2 * base, chercheBase = Math.random() < 0.5;
+      return avecFigure(numQ('triangles : triangle isocèle', `Le triangle ABC est isocèle en C. Quelle est la mesure de l'angle ${chercheBase ? 'A' : 'C'}, en degrés ?`, chercheBase ? base : sommet,
+        'Dans un triangle isocèle, les deux angles à la base ont la même mesure. Pense aussi à la somme des angles du triangle.', '°'),
+      { type: 'triangle', angles: [base, base, sommet], cotesEgaux: ['BC', 'CA'], affiche: [chercheBase ? 'C' : 'B'], inconnue: chercheBase ? 'A' : 'C' });
+    },
+    hard => {
+      const a = ri(3, hard ? 15 : 9), b = ri(3, hard ? 15 : 9), possible = Math.random() < 0.5;
+      const c = possible ? a + b - ri(1, Math.min(a, b) - 1) : a + b + ri(1, hard ? 2 : 5);
+      return qcm('triangles : inégalité triangulaire', `Peut-on construire un triangle dont les côtés mesurent ${shuffle([a, b, c]).join(' cm, ')} cm ?`,
+        possible ? 'Oui, il est constructible' : 'Non, il n\'est pas constructible', [possible ? 'Non, il n\'est pas constructible' : 'Oui, il est constructible'],
+        'Compare la plus grande longueur à la somme des deux autres : que faut-il pour que le triangle « ferme » ?');
+    }
+  ],
+
+  paralleles: [
+    hard => {
+      const angle = hard ? ri(36, 144) : ri(8, 28) * 5, cherche = pick(['alternes-internes', 'correspondants', 'opposes', 'supplementaires']);
+      return avecFigure(numQ('angles et parallèles : calculer un angle', 'Les droites (d₁) et (d₂) sont parallèles. Quelle est la mesure de l\'angle marqué « ? », en degrés ?',
+        cherche === 'supplementaires' ? 180 - angle : angle,
+        'Repère d\'abord la position des deux angles : alternes-internes, correspondants, opposés par le sommet, ou côte à côte sur une droite ?', '°'),
+      { type: 'paralleles', angle, cherche });
+    },
+    () => {
+      const noms = { 'alternes-internes': 'Alternes-internes', correspondants: 'Correspondants', opposes: 'Opposés par le sommet' };
+      const cherche = pick(Object.keys(noms));
+      return avecFigure(qcm('angles et parallèles : reconnaître', 'Comment appelle-t-on les deux angles marqués sur la figure ?', noms[cherche], Object.values(noms).filter(n => n !== noms[cherche]),
+        'Regarde si les angles ont le même sommet, s\'ils sont entre les deux droites, et s\'ils sont du même côté de la sécante.'),
+      { type: 'paralleles', angle: ri(45, 75), cherche });
+    },
+    () => qcm('angles et parallèles : propriété', 'Deux droites coupées par une sécante forment deux angles alternes-internes de même mesure. Que peut-on en déduire ?',
+      'Les deux droites sont parallèles', ['Les deux droites sont perpendiculaires', 'La sécante est perpendiculaire aux deux droites', 'On ne peut rien en déduire'],
+      'C\'est la réciproque de la propriété du cours : relis la phrase qui commence par « Réciproquement ».')
+  ],
+
+  parallelogrammes: [
+    hard => {
+      const base = ri(6, hard ? 18 : 12), cote = ri(Math.ceil(base / 3), base - 1);
+      return avecFigure(numQ('parallélogrammes : périmètre', 'ABCD est un parallélogramme. Calcule son périmètre.', 2 * (base + cote),
+        'Dans un parallélogramme, les côtés opposés ont la même longueur : combien mesurent les deux autres côtés ?', 'cm'),
+      { type: 'parallelogramme', base, cote, affiche: ['base', 'cote'] });
+    },
+    hard => {
+      const cote = ri(4, hard ? 12 : 8), hauteur = cote - 1, base = cote + ri(2, hard ? 9 : 5);
+      return avecFigure(numQ('parallélogrammes : aire', 'ABCD est un parallélogramme. Calcule son aire.', base * hauteur,
+        'L\'aire utilise la base et la hauteur. La hauteur est perpendiculaire à la base : ce n\'est pas le côté penché.', 'cm²'),
+      { type: 'parallelogramme', base, cote, hauteur, affiche: ['base', 'cote', 'hauteur'] });
+    },
+    hard => {
+      const angle = hard ? ri(40, 140) : ri(8, 28) * 5, oppose = Math.random() < 0.5;
+      return avecFigure(numQ('parallélogrammes : angles', `ABCD est un parallélogramme. Quelle est la mesure de l'angle ${oppose ? 'C' : 'B'}, en degrés ?`, oppose ? angle : 180 - angle,
+        'Les angles opposés ont la même mesure. Deux angles qui se suivent sont supplémentaires : leur somme fait 180°.', '°'),
+      { type: 'parallelogramme', base: 8, cote: 5, angle, affiche: ['angle'] });
+    },
+    () => avecFigure(qcm('parallélogrammes : diagonales', 'ABCD est un parallélogramme. Que peut-on dire du point O, intersection des diagonales ?',
+      'O est le milieu de [AC] et de [BD]', ['O est le milieu de [AB]', 'Les diagonales sont forcément perpendiculaires en O', 'O est plus proche de A que de C'],
+      'Le point O est le centre de symétrie du parallélogramme : que devient le point A par cette symétrie ?'),
+    { type: 'parallelogramme', base: 8, cote: 5, centre: true })
   ],
 
   aires: [

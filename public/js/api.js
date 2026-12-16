@@ -42,18 +42,19 @@ async function appelServeur(chemin, accessCode, { methode = 'GET', corps } = {})
 // ── Claude (via le proxy) ──
 
 // Envoie des messages à Claude et renvoie le texte de sa réponse.
+// tache : 'devoir' demande au serveur le modèle plus fort réservé aux devoirs blancs (voir TACHES, worker.js).
 // messages : [{ role: 'user', content: '...' | [{type:'text',...}, {type:'image',...}] }]
-async function callClaude(accessCode, messages, { maxTokens = 1024, system = undefined } = {}) {
+async function callClaude(accessCode, messages, { maxTokens = 1024, system = undefined, tache = undefined } = {}) {
   const data = await appelServeur(PROXY_URL, accessCode, {
     methode: 'POST',
-    corps: { max_tokens: maxTokens, ...(system ? { system } : {}), messages }
+    corps: { max_tokens: maxTokens, ...(system ? { system } : {}), ...(tache ? { tache } : {}), messages }
   });
   return data.content.map(block => block.text || '').join('');
 }
 
 // Envoie un prompt qui doit renvoyer du JSON, et parse la réponse (en tolérant les ```json ... ``` autour).
-async function callClaudeJSON(accessCode, content, { maxTokens = 1500, system } = {}) {
-  const text = await callClaude(accessCode, [{ role: 'user', content }], { maxTokens, system });
+async function callClaudeJSON(accessCode, content, { maxTokens = 1500, system, tache } = {}) {
+  const text = await callClaude(accessCode, [{ role: 'user', content }], { maxTokens, system, tache });
   const cleaned = text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
   return JSON.parse(cleaned);
 }

@@ -87,6 +87,14 @@ test('max_tokens au-delà du plafond est ramené au plafond, plus la marge de r�
   assert.equal(envois[0].corps.max_tokens, PLAFOND + MARGE_REFLEXION);
 });
 
+test('un devoir blanc utilise le modèle plus fort choisi par le serveur, toute autre tâche reste ordinaire', async () => {
+  await appeler({ tache: 'devoir', model: 'autre', max_tokens: 999999, messages: MESSAGES });
+  assert.deepEqual([envois[0].corps.model, envois[0].corps.max_tokens, envois[0].corps.output_config.effort], ['claude-sonnet-5-5', PLAFOND + 10000, 'medium']);
+  assert.ok(!('tache' in envois[0].corps));
+  for (const tache of ['constructor', 'inconnue', 3, null]) await appeler({ tache, max_tokens: 10, messages: MESSAGES });
+  assert.ok(envois.slice(1).every(e => e.corps.model === MODELE_SERVEUR));
+});
+
 test('max_tokens sous le plafond est conservé, plus la marge de réflexion', async () => {
   await appeler({ max_tokens: 400, messages: MESSAGES });
   assert.equal(envois[0].corps.max_tokens, 400 + MARGE_REFLEXION);

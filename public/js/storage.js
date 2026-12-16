@@ -14,6 +14,7 @@ const DEFAULT_STATE = {
   subjects: ['Maths', 'Français', 'Histoire-Géographie', 'SVT', 'Anglais', 'Physique-Chimie', 'Technologie'],
   lessons: [],
   quizzes: [],
+  devoirs: [],                  // devoirs blancs : sujet, corrigé, correction (jamais les photos)
   attempts: [],
   progress: {},
   curriculum: {},

@@ -1224,3 +1224,22 @@ button.avatar {
 }
 
 #cours-plus { width: 100%; margin-top: 12px; }
+
+/* ── Devoirs blancs et figures sur quadrillage ── */
+.fig-grille { stroke: var(--line); stroke-width: 1; fill: none; }
+.devoir-exercice { margin: 18px 0; padding: 16px 18px; border-radius: 22px; background: var(--soft); line-height: 1.6; }
+.devoir-exercice h2 { margin: 0 0 8px; font-size: 1.1rem; }
+.devoir-exercice .fig { padding: 8px; border-radius: 16px; background: var(--card); }
+.devoir-questions { margin: 0; padding-left: 22px; display: grid; gap: 14px; }
+.devoir-points { white-space: nowrap; font-size: .85rem; color: var(--ink-2); font-weight: 800; }
+.devoir-criteres { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.critere { padding: 3px 10px; border-radius: 999px; font-size: .8rem; font-weight: 800; background: var(--ok-bg); color: var(--ok); }
+.critere.partiel { background: var(--warn-bg); color: var(--warn); }
+.critere.a-revoir { background: var(--err-bg); color: var(--err); }
+.devoir-exercice summary { cursor: pointer; font-weight: 800; color: var(--brand); min-height: 44px; display: flex; align-items: center; }
+.devoir-sources { display: grid; gap: 8px; margin: 8px 0 18px; }
+.devoir-sources .choice-check { flex-direction: row; }
+.devoir-bilan ul { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; }
+.card > details { margin: 0 0 18px; }
+.card > details > summary { cursor: pointer; font-weight: 800; min-height: 44px; display: flex; align-items: center; color: var(--brand); }
+.card > details ~ label { margin-top: 14px; }

@@ -9,6 +9,9 @@
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 const MODELE_ANTHROPIC = 'claude-haiku-5-5';
 const NIVEAU_REFLEXION = 'low';  // le modèle réfléchit avant de répondre : niveau bas, suffisant pour l'appli
+// Tâches exigeantes : le navigateur envoie seulement leur nom, le serveur choisit le modèle et la réflexion.
+// Un devoir blanc demande de poser des problèmes justes, puis de suivre un raisonnement écrit à la main.
+const TACHES = { devoir: { modele: 'claude-sonnet-5-5', reflexion: 'medium', marge: 10000 } };
 const PLAFOND_MAX_TOKENS = 6000; // longueur de réponse maximale qu'un navigateur peut demander
 const MARGE_REFLEXION = 2000;    // ajoutée par le serveur : la réflexion compte dans max_tokens
 const TAILLE_MAX_LOT = 200;      // éléments par envoi /api/sync (le navigateur découpe en lots)
@@ -109,10 +112,13 @@ function construireCorpsAnthropic(texte) {
   const demande = lireObjetJson(texte);
   if (demande === null) return null;
   if (!Number.isInteger(demande.max_tokens) || demande.max_tokens <= 0) return null;
+  // Tâche inconnue ou absente : réglages ordinaires, les moins chers
+  const tache = typeof demande.tache === 'string' && Object.hasOwn(TACHES, demande.tache) ? TACHES[demande.tache]
+    : { modele: MODELE_ANTHROPIC, reflexion: NIVEAU_REFLEXION, marge: MARGE_REFLEXION };
   return {
-    model: MODELE_ANTHROPIC,
-    max_tokens: Math.min(demande.max_tokens, PLAFOND_MAX_TOKENS) + MARGE_REFLEXION,
-    output_config: { effort: NIVEAU_REFLEXION },
+    model: tache.modele,
+    max_tokens: Math.min(demande.max_tokens, PLAFOND_MAX_TOKENS) + tache.marge,
+    output_config: { effort: tache.reflexion },
     ...(demande.system ? { system: demande.system } : {}),
     messages: demande.messages
   };

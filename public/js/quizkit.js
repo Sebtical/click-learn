@@ -105,12 +105,18 @@ function estFractionIA(numerateur, denominateur) {
 }
 
 // Prépare une question renvoyée par l'IA : nouvel identifiant, et retrait de la figure,
-// seul champ affiché sans échappement (réservé aux figures SVG de figures-maths.js).
+// seul champ affiché sans échappement (réservé aux figures SVG dessinées par l'appli).
 // Une question « fraction » devient une question à réponse courte qui accepte toute fraction égale
 // (champ texte : le « / » se tape, contrairement au clavier chiffres d'une question numérique).
 // Une question « fraction » mal formée donne null (elle deviendrait sinon une question ouverte sans réponse).
 function questionDepuisIA(q) {
-  const { fig, ...reste } = q || {};
+  const { fig: figRefusee, figure, ...reste } = q || {};
+  // Figure décrite par des mesures : dessinée par l'appli ; si elle est impossible, la question est écartée
+  if (figure) {
+    const fig = figureGeometrie(figure);
+    const question = fig && questionDepuisIA(reste);
+    return question ? { ...question, fig } : null;
+  }
   if (reste.type !== 'fraction') return { id: uid(), ...reste };
   if (!estFractionIA(reste.numerateur, reste.denominateur)) return null;
   return { id: uid(), ...fractionQ(reste.notion, reste.enonce, reste.numerateur, reste.denominateur, reste.pisteReflexion) };

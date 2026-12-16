@@ -30,9 +30,9 @@ function paveSVG(L, l, h, unit) {
     <path class="fig-shape" d="M${x} ${y} h${w} v${H} h${-w}z"/>
     <path class="fig-shape" d="M${x} ${y} l${dx} ${-dy} h${w} l${-dx} ${dy}z"/>
     <path class="fig-shape" d="M${x + w} ${y} l${dx} ${-dy} v${H} l${-dx} ${dy}z"/>
-    <text class="fig-text" x="${x + w / 2}" y="${y + H + 22}" text-anchor="middle">${L} ${unit}</text>
-    <text class="fig-text" x="${x + w + dx / 2 + 6}" y="${y + H - dy / 2 + 16}">${l} ${unit}</text>
-    <text class="fig-text" x="${x - 6}" y="${y + H / 2 + 5}" text-anchor="end">${h} ${unit}</text>
+    <text class="fig-text" x="${x + w / 2}" y="${y + H + 22}" text-anchor="middle">${fmtNum(L)} ${unit}</text>
+    <text class="fig-text" x="${x + w + dx / 2 + 6}" y="${y + H - dy / 2 + 16}">${fmtNum(l)} ${unit}</text>
+    <text class="fig-text" x="${x - 6}" y="${y + H / 2 + 5}" text-anchor="end">${fmtNum(h)} ${unit}</text>
   </svg>`;
 }
 
