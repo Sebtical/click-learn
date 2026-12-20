@@ -107,7 +107,7 @@ function marqueAngle(s, a, b, texte, droit = false) {
   const r = 18, sens = du.x * dv.y - du.y * dv.x > 0 ? 1 : 0;
   const angle = Math.acos(Math.max(-1, Math.min(1, du.x * dv.x + du.y * dv.y)));
   const bis = { x: du.x + dv.x, y: du.y + dv.y }, n = Math.hypot(bis.x, bis.y) || 1;
-  const d = Math.min(56, Math.max(32, 14 / Math.sin(angle / 2))); // angle fermé : étiquette plus loin du sommet
+  const d = Math.min(70, Math.max(32, 14 / Math.sin(angle / 2))); // angle fermé : étiquette plus loin du sommet
   return `<path class="fig-mark" d="M${arrondiFig(s.x + du.x * r)} ${arrondiFig(s.y + du.y * r)} A${r} ${r} 0 0 ${sens} ${arrondiFig(s.x + dv.x * r)} ${arrondiFig(s.y + dv.y * r)}"/>`
     + (texte ? texteFigure(s.x + bis.x / n * d, s.y + bis.y / n * d, texte) : '');
 }
@@ -138,8 +138,10 @@ const DESSINS_FIGURE = {
     const indiceCote = nom => [0, 1, 2].findIndex(i => { const j = (i + 1) % 3; return nom === noms[i] + noms[j] || nom === noms[j] + noms[i]; });
 
     // Étiquettes demandées : longueurs si le triangle est donné par ses côtés, mesures s'il l'est par ses angles
+    // La mesure cherchée n'est jamais écrite, même si la description la demande aussi dans « affiche »
+    const memeElement = nom => nom === f.inconnue || (indiceCote(nom) >= 0 && indiceCote(nom) === indiceCote(f.inconnue));
     let contenu = polygoneFigure(pts) + nomsSommets(pts, noms);
-    for (const [liste, inconnu] of [[listeFigure(f.affiche), false], [listeFigure([f.inconnue]), true]]) {
+    for (const [liste, inconnu] of [[listeFigure(f.affiche).filter(nom => !memeElement(nom)), false], [listeFigure([f.inconnue]), true]]) {
       for (const nom of liste) {
         const s = noms.indexOf(nom), c = indiceCote(nom);
         if (s >= 0 && parAngles) contenu += marqueAngle(pts[s], pts[(s + 1) % 3], pts[(s + 2) % 3], inconnu ? '?' : `${fmtNum(f.angles[s])}°`);

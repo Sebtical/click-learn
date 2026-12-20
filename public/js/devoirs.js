@@ -48,8 +48,8 @@ function validerCorrection(objet, exercices) {
   for (const [i, ex] of exercices.entries()) {
     for (const [j, q] of ex.questions.entries()) {
       const r = recues.get(idQuestionDevoir(i, j));
-      if (!r || typeof r.points !== 'number' || !Number.isFinite(r.points)) return null;
-      const lisible = r.lisible !== false;
+      const lisible = r?.lisible !== false;
+      if (!r || (lisible && !Number.isFinite(r.points))) return null; // illisible : les points sont ignorés, même absents
       const c = { id: r.id, lu: String(r.lu ?? ''), lisible, points: lisible ? demiPoint(Math.min(q.points, Math.max(0, r.points))) : 0, commentaire: String(r.commentaire ?? '') };
       for (const [cle] of CRITERES_DEVOIR) c[cle] = Object.hasOwn(NIVEAUX_CRITERE, r[cle]) ? r[cle] : null;
       questions.push(c);
@@ -71,14 +71,22 @@ function questionsARefaire(devoir, correction) {
   })).filter(Boolean);
 }
 
-// Le corrigé d'une question n'est montré que si elle a tous ses points, après la reprise, ou si l'élève bloque.
-function corrigeVisible(devoir, correction, id) {
-  return Boolean(devoir.reprise || devoir.debloque) || !questionsARefaire(devoir, correction).includes(id);
+// Questions encore à refaire : celles dont aucune reprise lisible n'a été reçue ; aucune si l'élève a demandé le corrigé.
+function resteARefaire(devoir, correction) {
+  if (devoir.debloque) return [];
+  const refaites = (devoir.reprise?.questions || []).filter(q => q.lisible).map(q => q.id);
+  return questionsARefaire(devoir, correction).filter(id => !refaites.includes(id));
 }
 
-// Vrai tant qu'il reste des erreurs à refaire et que l'élève n'a ni renvoyé ses corrections ni demandé le corrigé.
+// Le corrigé d'une question est montré si elle a tous ses points, une fois refaite, ou si l'élève bloque.
+// Jamais tant que la note est provisoire : l'élève peut encore reprendre sa copie en photo.
+function corrigeVisible(devoir, correction, id) {
+  return Boolean(devoir.correction) && !resteARefaire(devoir, correction).includes(id);
+}
+
+// Vrai tant qu'il reste des erreurs à refaire dans un devoir dont la note est enregistrée.
 function repriseProposee(devoir) {
-  return Boolean(devoir.correction) && !devoir.reprise && !devoir.debloque && questionsARefaire(devoir, devoir.correction).length > 0;
+  return Boolean(devoir.correction) && resteARefaire(devoir, devoir.correction).length > 0;
 }
 
 // Remet en forme le retour sur les questions refaites ; null s'il en manque une (mieux vaut recommencer).
@@ -99,6 +107,12 @@ function validerReprise(objet, ids) {
     });
   }
   return { questions, bilan: texte(objet.bilan) };
+}
+
+// Ajoute un nouveau retour à la reprise : il remplace celui des mêmes questions (illisibles la première fois).
+function fusionnerReprise(ancienne, nouvelle) {
+  const ids = nouvelle.questions.map(q => q.id);
+  return { ...nouvelle, questions: [...(ancienne?.questions || []).filter(q => !ids.includes(q.id)), ...nouvelle.questions] };
 }
 
 // Réponses enregistrées pour le suivi (espace parent) : une par question, juste si tous les points sont obtenus.
@@ -127,7 +141,12 @@ async function creerSujet(sources, duree, difficulte) {
       if (!(err instanceof SyntaxError)) throw err; // panne ou refus : inutile d'insister
     }
     if (!sujet) { problemes = ['format JSON non respecté, ou figure aux mesures impossibles']; continue; }
-    const controle = await callClaudeJSON(state.accessCode, controleDevoirPrompt(state.profile.niveau, sujet), { ...options, maxTokens: 2000 });
+    let controle = null;
+    try {
+      controle = await callClaudeJSON(state.accessCode, controleDevoirPrompt(state.profile.niveau, sujet), { ...options, maxTokens: 2000 });
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err; // relecture illisible : le sujet n'est pas validé, on en refait un
+    }
     if (controle?.ok === true) return sujet;
     problemes = (Array.isArray(controle?.problemes) ? controle.problemes : []).filter(p => typeof p === 'string').slice(0, 6);
   }
@@ -174,7 +193,7 @@ function repriseQuestionHtml(r) {
 
 // Énoncés des seules questions à refaire, avec la piste de la première correction (sans le corrigé).
 function repriseSujetHtml(devoir) {
-  const ids = questionsARefaire(devoir, devoir.correction);
+  const ids = resteARefaire(devoir, devoir.correction);
   return devoir.exercices.map((ex, i) => {
     if (!ex.questions.some((q, j) => ids.includes(idQuestionDevoir(i, j)))) return '';
     const piste = (q, j) => {
@@ -201,7 +220,7 @@ function correctionDevoirHtml(devoir, correction) {
       ${repriseQuestionHtml(devoir.reprise?.questions.find(x => x.id === c.id))}
       ${corrigeVisible(devoir, correction, c.id)
         ? `<details><summary>Voir le corrigé</summary>${texteRicheHtml(q.corrige)}</details>`
-        : '<p class="subtitle">🔒 Corrigé caché : refais d\'abord cette question avec la piste ci-dessus.</p>'}`;
+        : `<p class="subtitle">🔒 Corrigé caché : ${devoir.correction ? 'refais d\'abord cette question avec la piste ci-dessus.' : 'il s\'affichera quand ta note sera enregistrée.'}</p>`}`;
   };
   return `
     ${enTete(echapperHtml(devoir.titre), 'Correction de ton devoir blanc', 'Maths')}
@@ -402,8 +421,9 @@ function renderCopie(devoir) {
 
 // Reprise des erreurs : l'élève refait sur papier les questions ratées, avec les pistes, puis renvoie une photo.
 // La note ne change pas ; le retour reprend le problème étape par étape, puis le corrigé devient visible.
+// Une question illisible sur la photo reste à refaire : son corrigé reste caché.
 function renderReprise(devoir) {
-  const ids = questionsARefaire(devoir, devoir.correction);
+  const ids = resteARefaire(devoir, devoir.correction);
   ecranPhotosCopie({
     titre: 'Je refais mes erreurs',
     avant: `<p class="hint">Sur une nouvelle feuille, refais seulement ces questions en suivant les pistes. Écris le numéro, la propriété utilisée, le calcul et une phrase de conclusion.</p>
@@ -414,7 +434,7 @@ function renderReprise(devoir) {
       const reponse = await callClaudeJSON(state.accessCode, contenu, { system: repriseDevoirPrompt(state.profile.niveau, devoir, ids), maxTokens: 6000, tache: 'devoir' });
       const reprise = validerReprise(reponse, ids);
       if (!reprise) throw new Error('le retour est incomplet, réessaie');
-      devoir.reprise = { ...reprise, date: new Date().toISOString() };
+      devoir.reprise = { ...fusionnerReprise(devoir.reprise, reprise), date: new Date().toISOString() };
       saveState(state);
       return () => renderCorrectionDevoir(devoir);
     }

@@ -1003,3 +1003,72 @@ test("l'écran de reprise ne montre que les questions ratées, avec leur piste e
   const consigne = appli('repriseDevoirPrompt')('5ème', devoir, ['E2Q1']);
   assert.ok(consigne.includes('E2Q1') && !consigne.includes('Calcule C.') && consigne.includes('Donc 40 m²'));
 });
+
+// ── Corrections de la relecture du 2026-12-20 ──
+test("copie en partie illisible : aucun corrigé n'est montré tant que la note est provisoire", () => {
+  const devoir = { id: 'd4', duree: 30, ...appli('validerSujet')(sujetType()) };
+  const correction = appli('validerCorrection')(corrigeType(8, 0, { lisible: false }), devoir.exercices);
+  const provisoire = appli('correctionDevoirHtml')(devoir, correction);
+  assert.ok(!provisoire.includes('Donc 40 m²') && !provisoire.includes('Voir le corrigé'), "l'élève peut encore reprendre sa copie");
+  devoir.correction = correction; // « Garder cette note »
+  assert.ok(appli('correctionDevoirHtml')(devoir, correction).includes('Donc 40 m²'));
+});
+
+test('une reprise illisible ne consomme pas la question : corrigé caché, nouvel essai possible', () => {
+  const devoir = devoirCorrige(3, 5); // deux questions à refaire
+  const retour = (id, extra) => appli('validerReprise')({ questions: [{ id, statut: 'progres', ...extra }], bilan: `bilan ${id}` }, [id]);
+  // Premier envoi : E1Q1 lue, E2Q1 illisible
+  const premier = appli('validerReprise')({ questions: [{ id: 'E1Q1', statut: 'reussi' }, { id: 'E2Q1', lisible: false }], bilan: 'b' }, ['E1Q1', 'E2Q1']);
+  devoir.reprise = appli('fusionnerReprise')(devoir.reprise, premier);
+  assert.deepEqual([...appli('resteARefaire')(devoir, devoir.correction)], ['E2Q1']);
+  assert.equal(appli('repriseProposee')(devoir), true);
+  const html = appli('correctionDevoirHtml')(devoir, devoir.correction);
+  assert.ok(html.includes('60°') && !html.includes('Donc 40 m²') && html.includes('illisible sur la photo'));
+  assert.ok(!appli('repriseSujetHtml')(devoir).includes('Calcule C.'), 'la question déjà refaite n\'est plus demandée');
+  // Second envoi : le retour déjà reçu est gardé, la question illisible est remplacée
+  devoir.reprise = appli('fusionnerReprise')(devoir.reprise, retour('E2Q1'));
+  assert.deepEqual([...devoir.reprise.questions.map(q => [q.id, q.statut].join())], ['E1Q1,reussi', 'E2Q1,progres']);
+  assert.equal(appli('repriseProposee')(devoir), false);
+  assert.ok(appli('correctionDevoirHtml')(devoir, devoir.correction).includes('Donc 40 m²'));
+});
+
+test('une question illisible sans points ne fait pas rejeter la correction', () => {
+  const { exercices } = appli('validerSujet')(sujetType());
+  const c = appli('validerCorrection')(corrigeType(8, null, { lisible: false }), exercices);
+  assert.equal(c?.questions[1].points, 0);
+  assert.equal(appli('validerCorrection')(corrigeType(8, null), exercices), null, 'lisible sans points : toujours refusé');
+});
+
+test("une relecture illisible compte comme un refus, sans message technique pour l'élève", async () => {
+  const scenario = async textes => {
+    bacASable.state = { accessCode: 'c', profile: { niveau: '5ème' } };
+    bacASable.fetch = async () => new Response(JSON.stringify({ content: [{ type: 'text', text: textes.shift() }] }));
+    return appli('creerSujet')([{ titre: 't', resume: 'r', notions: [] }], 30, 'entrainement').catch(e => e);
+  };
+  const sujet = JSON.stringify(sujetType());
+  assert.equal((await scenario([sujet, 'Tout est bon !', sujet, '{"ok":true}'])).titre, 'Triangles');
+  assert.match((await scenario([sujet, 'Tout est bon !', sujet, 'Parfait'])).message, /contenait une erreur/);
+});
+
+test("le quiz d'un défi ne demande pas de figures, le quiz de révision si", async () => {
+  const cours = { matiere: 'Maths', titre: 'Triangles', resume: 'r', notions: [] };
+  assert.ok(appli('quizGenerationPrompt')('5ème', 'Maths', 'entrainement', cours).includes('"figure"'));
+  let consigne = '';
+  bacASable.estParent = () => false; // définie dans app.js, non chargé ici
+  bacASable.state = { accessCode: 'c', role: 'enfant', profile: { niveau: '5ème' } };
+  bacASable.fetch = async (url, o) => { consigne = JSON.parse(o.body).messages[0].content; return new Response(JSON.stringify({ content: [{ type: 'text', text: '{"questions":[]}' }] })); };
+  await appli('questionsCours')(cours);
+  assert.ok(!consigne.includes('"figure"') && consigne.includes('sans figure'));
+});
+
+test("une figure n'affiche jamais la mesure cherchée, et l'étiquette d'un angle fermé s'éloigne du sommet", () => {
+  const figure = appli('figureGeometrie');
+  const angles = figure({ type: 'triangle', angles: [70, 50, 60], affiche: ['A', 'B', 'C'], inconnue: 'C' });
+  assert.ok(angles.includes('70°') && !angles.includes('60°') && angles.includes('>?<'));
+  const cotes = figure({ type: 'triangle', cotes: [3, 4, 5], affiche: ['AB', 'AC'], inconnue: 'CA' });
+  assert.ok(cotes.includes('3 cm') && !cotes.includes('5 cm') && cotes.includes('>?<'));
+  // Distance horizontale entre le sommet B et son étiquette dans un triangle aplati
+  const plat = figure({ type: 'triangle', angles: [25, 25, 130], affiche: ['B'] });
+  const sommetB = Number(plat.match(/points="[^ ]+ ([\d.]+),/)[1]), etiquette = Number(plat.match(/x="([\d.]+)"[^>]*>25°/)[1]);
+  assert.ok(sommetB - etiquette >= 60, `étiquette à ${sommetB - etiquette} du sommet`);
+});

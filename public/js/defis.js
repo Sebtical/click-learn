@@ -192,7 +192,7 @@ function questionsChapitre(matiere, themeId, niveau = 'entrainement') {
 async function questionsCours(cours, difficulte = 'entrainement') {
   const niveau = (estParent() && suiviParent?.profil?.niveau) || state.profile.niveau;
   const reponse = await callClaudeJSON(state.accessCode,
-    quizGenerationPrompt(niveau, cours.matiere, difficulte, cours),
+    quizGenerationPrompt(niveau, cours.matiere, difficulte, cours, { figures: false }),
     { system: SYSTEME_JSON, maxTokens: 5000 });
   return questionsPourDefi(questionsDepuisIA(reponse?.questions, cours.matiere));
 }

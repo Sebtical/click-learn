@@ -79,7 +79,8 @@ L'énoncé doit employer les mêmes noms de points et les mêmes mesures que la 
 
 // Bloc commun aux deux prompts qui génèrent un jeu de questions (quizGenerationPrompt et
 // programQuizPrompt) : types de questions selon la matière, rappel anti-erreur, et format JSON attendu.
-function questionSetInstructions(matiere) {
+// figures : false pour un défi, où les questions avec figure sont écartées (defis.js).
+function questionSetInstructions(matiere, { figures = true } = {}) {
   const calcul = estMatiereCalcul(matiere);
   const types = calcul
     ? `Mélange des questions à choix multiples (QCM, 4 choix), des questions à réponse numérique quand c'est adapté (calcul, mesure...), et des questions ouvertes courtes pour le reste.`
@@ -99,7 +100,8 @@ ${exemplesFormat}
   {"type": "ouverte", "notion": "...", "enonce": "..."}
 ]}
 ${calcul ? REGLE_FRACTIONS : ''}
-${matiere === 'Maths' ? `Si le cours contient de la géométrie, pose plusieurs questions à partir de figures. ${FORMAT_FIGURES}` : ''}
+${figures ? '' : 'Pose uniquement des questions compréhensibles sans figure ni schéma : donne toutes les mesures utiles dans l\'énoncé.'}
+${matiere === 'Maths' && figures ? `Si le cours contient de la géométrie, pose plusieurs questions à partir de figures. ${FORMAT_FIGURES}` : ''}
 (le tableau "questions" doit contenir exactement ${QUIZ_LENGTH} éléments, ni plus ni moins)`;
 }
 
@@ -194,7 +196,7 @@ Réponds UNIQUEMENT avec un JSON valide, sans texte autour, sans balises markdow
 // Consigne de génération d'un quiz de révision à partir d'un cours enregistré (ou d'un chapitre du programme).
 // La fiche détaillée, quand elle existe, est la source la plus riche : sans elle, l'IA n'avait que
 // quelques phrases de résumé pour écrire QUIZ_LENGTH questions et comblait avec des questions hors sujet.
-function quizGenerationPrompt(niveau, subject, difficultyId, lesson) {
+function quizGenerationPrompt(niveau, subject, difficultyId, lesson, options) {
   const { label, guidance } = difficultyById(difficultyId);
   const fiche = lesson.fiche ? `
 Fiche détaillée du cours (source principale des questions) :
@@ -208,7 +210,7 @@ Notions : ${(lesson.notions || []).join(', ')}
 ${fiche}
 Génère un parcours de révision de ${QUIZ_LENGTH} questions, niveau de difficulté "${label}" : ${guidance}
 ${calibrationNote(niveau)}
-${questionSetInstructions(subject)}`;
+${questionSetInstructions(subject, options)}`;
 }
 
 // Consigne de correction d'une réponse ouverte de l'élève.
