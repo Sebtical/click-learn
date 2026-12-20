@@ -5,6 +5,7 @@
 // ── Réglages ──
 const DUREES_DEVOIR = [30, 55];       // minutes ; chaque durée a son plan dans PLANS_DEVOIR (prompts.js)
 const ECART_BAREME_MAX = 2;           // points : au-delà, un barème qui ne fait pas 20 est refusé
+const ESSAIS_SUJET = 3;               // un sujet, puis deux corrections au plus avant d'abandonner
 const MAX_SOURCES_DEVOIR = 3;         // cours ou chapitres par devoir
 const MAX_PHOTOS_COPIE = 6;
 const CRITERES_DEVOIR = [['raisonnement', 'Raisonnement'], ['calcul', 'Calcul'], ['redaction', 'Rédaction']];
@@ -23,15 +24,17 @@ function idQuestionDevoir(i, j) {
 const demiPoint = v => Math.round(v * 2) / 2;
 
 // Remet en forme un sujet ; null s'il est inutilisable (exercice vide, barème absent, figure impossible).
-function validerSujet(objet) {
-  if (!objet || !Array.isArray(objet.exercices) || !objet.exercices.length || objet.exercices.length > 6) return null;
+// La raison du refus est ajoutée à « defauts », pour que l'IA puisse corriger.
+function validerSujet(objet, defauts = []) {
+  const refuser = raison => { defauts.push(raison); return null; };
+  if (!objet || !Array.isArray(objet.exercices) || !objet.exercices.length || objet.exercices.length > 6) return refuser('format du sujet non respecté');
   const texte = v => (typeof v === 'string' ? v.trim() : '');
   const exercices = [];
-  for (const ex of objet.exercices) {
-    if (!ex || !Array.isArray(ex.questions) || !ex.questions.length) return null;
-    if (ex.figure && !figureGeometrie(ex.figure)) return null;
+  for (const [i, ex] of objet.exercices.entries()) {
+    if (!ex || !Array.isArray(ex.questions) || !ex.questions.length) return refuser(`exercice ${i + 1} : aucune question`);
+    if (ex.figure && !figureGeometrie(ex.figure)) return refuser(`exercice ${i + 1} : la figure ne peut pas être dessinée (mesures impossibles ou format non respecté)`);
     const questions = ex.questions.map(q => ({ texte: texte(q?.texte), notion: texte(q?.notion) || 'Devoir blanc', points: demiPoint(Number(q?.points)), corrige: texte(q?.corrige) }));
-    if (questions.some(q => !q.texte || !q.corrige || !(q.points > 0 && q.points <= 20))) return null;
+    if (questions.some(q => !q.texte || !q.corrige || !(q.points > 0 && q.points <= 20))) return refuser(`exercice ${i + 1} : question sans texte, sans corrigé ou sans points`);
     exercices.push({ titre: texte(ex.titre), enonce: texte(ex.enonce), figure: ex.figure || null, questions });
   }
   return { titre: texte(objet.titre) || 'Devoir blanc', exercices };
@@ -53,6 +56,19 @@ function ajusterBareme(sujet) {
     plusForte.points += ecart;
   }
   return sujet;
+}
+
+// Défauts qui empêchent de donner le sujet, d'après la relecture ; liste vide si le sujet est bon.
+// Seul un défaut clairement classé « mineur » est toléré. null si la relecture ne dit rien d'exploitable :
+// creerSujet la redemande alors une fois, puis abandonne.
+function defautsBloquants(controle) {
+  if (!controle || typeof controle !== 'object') return null;
+  const defauts = (Array.isArray(controle.problemes) ? controle.problemes : [])
+    .map(p => (typeof p === 'string' ? { defaut: p } : p));
+  if (!defauts.length) return controle.ok === true ? [] : null;
+  const bloquants = defauts.filter(p => p?.gravite !== 'mineur');
+  if (bloquants.some(p => typeof p?.defaut !== 'string' || !p.defaut.trim())) return null; // défaut non décrit : jamais ignoré
+  return bloquants.map(p => p.defaut.trim()).slice(0, 6);
 }
 
 // Remet en forme une correction : une entrée par question du sujet, points bornés au barème.
@@ -150,31 +166,49 @@ function tentativesDevoir(devoir, correction, date) {
 
 // ── Échanges avec l'IA ──
 
-// Crée un sujet, puis le fait relire par un second appel qui refait les calculs. Deux essais au plus :
-// l'élève ne reçoit jamais un sujet que la relecture a refusé.
+// Crée un sujet, puis le fait relire par un second appel qui refait les calculs. Un sujet refusé est corrigé
+// sur les seuls défauts trouvés, puis relu de nouveau : l'élève ne reçoit jamais un sujet non validé.
 async function creerSujet(sources, duree, difficulte) {
-  const options = { system: SYSTEME_JSON, maxTokens: 6000, tache: 'devoir' };
-  let problemes = [];
-  for (let essai = 0; essai < 2; essai++) {
-    let sujet = null;
+  const { niveau } = state.profile;
+  // Réponse JSON de l'IA ; null si elle est illisible (une panne ou un refus remonte : inutile d'insister)
+  const demander = async (consigne, maxTokens) => {
     try {
-      sujet = validerSujet(await callClaudeJSON(state.accessCode, devoirPrompt(state.profile.niveau, sources, duree, difficulte, problemes), options));
+      return await callClaudeJSON(state.accessCode, consigne, { system: SYSTEME_JSON, maxTokens, tache: 'devoir' });
     } catch (err) {
-      if (!(err instanceof SyntaxError)) throw err; // panne ou refus : inutile d'insister
+      if (err instanceof SyntaxError) return null;
+      throw err;
     }
-    if (!sujet) { problemes = ['format JSON non respecté, ou figure aux mesures impossibles']; continue; }
-    // Barème vérifié avant la relecture : inutile de payer un second appel pour un sujet à refaire
-    if (!ajusterBareme(sujet)) { problemes = [`le total du barème fait ${fmtNum(totalDevoir(sujet.exercices))} points au lieu de 20`]; continue; }
-    let controle = null;
-    try {
-      controle = await callClaudeJSON(state.accessCode, controleDevoirPrompt(state.profile.niveau, sujet, duree), { ...options, maxTokens: 2000 });
-    } catch (err) {
-      if (!(err instanceof SyntaxError)) throw err; // relecture illisible : le sujet n'est pas validé, on en refait un
+  };
+
+  let brouillon = null, defauts = []; // dernier sujet reçu et ce qu'il faut y corriger
+  for (let essai = 0; essai < ESSAIS_SUJET; essai++) {
+    // Création, ou correction du brouillon précédent
+    const recu = await demander(brouillon ? corrigerSujetPrompt(niveau, brouillon, duree, defauts) : devoirPrompt(niveau, sources, duree, difficulte), 6000);
+    if (!Array.isArray(recu?.exercices) || !recu.exercices.length) { // réponse inutilisable : le brouillon et ses défauts restent à corriger
+      if (!brouillon) defauts = ['réponse illisible'];
+      continue;
     }
-    if (controle?.ok === true) return sujet;
-    problemes = (Array.isArray(controle?.problemes) ? controle.problemes : []).filter(p => typeof p === 'string').slice(0, 6);
+    brouillon = recu;
+    defauts = [];
+
+    // Contrôles de l'appli avant la relecture : inutile de payer un appel pour un sujet à refaire
+    const sujet = validerSujet(recu, defauts);
+    if (!sujet) continue;
+    if (!ajusterBareme(sujet)) {
+      defauts = [`le total du barème fait ${fmtNum(totalDevoir(sujet.exercices))} points au lieu de 20`];
+      continue;
+    }
+
+    // Relecture, redemandée une fois si elle est illisible : le sujet n'y est pour rien
+    const relire = async () => defautsBloquants(await demander(controleDevoirPrompt(niveau, sujet, duree), 3000));
+    let bloquants = await relire();
+    if (!bloquants) bloquants = await relire(); // deuxième et dernière demande
+    if (!bloquants) { defauts = ['la relecture n\'a pas abouti']; break; }
+    if (!bloquants.length) return sujet;
+    brouillon = sujet;
+    defauts = bloquants;
   }
-  throw new Error("le sujet préparé contenait une erreur, je ne te le donne pas. Réessaie.");
+  throw new Error(`le sujet préparé contenait encore une erreur, je ne te le donne pas. Réessaie. (Raison : ${defauts.join(' ; ').slice(0, 300)})`);
 }
 
 // ── Gabarits ──
@@ -505,7 +539,7 @@ function renderReprise(devoir) {
 
 // Enregistre la correction (une seule fois) et partage les réponses avec l'espace parent.
 function enregistrerCorrection(devoir, correction) {
-  if (devoir.correction) return;
+  if (devoir.correction || !state.devoirs.includes(devoir)) return; // déjà noté, ou supprimé pendant la correction
   devoir.correction = correction;
   delete devoir.correctionProvisoire;
   state.attempts.push(...tentativesDevoir(devoir, correction, new Date().toISOString()));

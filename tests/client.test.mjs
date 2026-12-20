@@ -934,7 +934,7 @@ test("un devoir corrigé donne une réponse par question à l'espace parent", ()
   assert.equal(t[1].bonneReponse, 'Donc 40 m²');
 });
 
-test('un sujet refusé à la relecture est refait une fois, puis abandonné', async () => {
+test('un sujet refusé à la relecture est corrigé deux fois au plus, puis abandonné avec la raison', async () => {
   const scenario = async reponses => {
     const demandes = [];
     bacASable.state = { accessCode: 'c', profile: { niveau: '5ème' } };
@@ -946,8 +946,60 @@ test('un sujet refusé à la relecture est refait une fois, puis abandonné', as
   const refait = await scenario([sujetType(), ko, sujetType(), { ok: true }]);
   assert.equal(refait.resultat.titre, 'Triangles');
   assert.ok(refait.demandes.every(d => d.tache === 'devoir'));
-  assert.ok(refait.demandes[2].messages[0].content.includes('corrigé faux'));
-  assert.match((await scenario([sujetType(), ko, sujetType(), ko])).resultat.message, /erreur/);
+  const correction = refait.demandes[2].messages[0].content;
+  assert.ok(correction.includes('corrigé faux') && correction.includes('Un champ.'), 'le sujet refusé est renvoyé avec ses défauts');
+  const abandon = await scenario([sujetType(), ko, sujetType(), ko, sujetType(), ko]);
+  assert.match(abandon.resultat.message, /erreur.*Raison : corrigé faux/);
+  assert.equal(abandon.demandes.length, 6);
+
+  // Figure impossible : pas de relecture, et l'exercice fautif est nommé dans la correction demandée
+  const abime = sujetType(); abime.exercices[0].figure.angles = [90, 90, 90];
+  const figure = await scenario([abime, sujetType(), { ok: true }]);
+  assert.equal(figure.resultat.titre, 'Triangles');
+  assert.match(figure.demandes[1].messages[0].content, /exercice 1 : la figure ne peut pas être dessinée/);
+  // Correction inutilisable : le brouillon et son défaut sont renvoyés tels quels
+  const vide = await scenario([sujetType(), ko, { oups: 1 }, sujetType(), { ok: true }]);
+  assert.equal(vide.resultat.titre, 'Triangles');
+  assert.ok(vide.demandes[3].messages[0].content.includes('corrigé faux'));
+  // Sujet sans exercice : on repart des cours, pas d'un brouillon vide
+  const rien = await scenario([{ exercices: [] }, sujetType(), { ok: true }]);
+  assert.ok(rien.demandes[1].messages[0].content.includes('Cours 1 : t'));
+});
+
+test("la relecture sait quelles mesures l'élève voit, pour chaque type de figure", () => {
+  // Ces types n'ont pas de champ « affiche » : leurs mesures sont toujours dessinées
+  const dessin = f => appli('figureGeometrie')(f);
+  assert.ok(['8 cm', '5 cm'].every(m => dessin({ type: 'rectangle', longueur: 8, largeur: 5 }).includes(m)));
+  assert.ok(['3 cm', '10 cm'].every(m => dessin({ type: 'cylindre', rayon: 3, hauteur: 10 }).includes(m)));
+  assert.ok(['8 cm', '5 cm', '4 cm'].every(m => dessin({ type: 'pave', longueur: 8, largeur: 5, hauteur: 4 }).includes(m)));
+  assert.ok(['8 cm', '5 cm'].every(m => dessin({ type: 'triangle-hauteur', base: 8, hauteur: 5, pied: 3 }).includes(m)));
+  assert.ok(appli('controleDevoirPrompt')('5ème', sujetType(), 30).includes('rectangle, pavé, cylindre : toutes les mesures'));
+});
+
+test('un devoir supprimé pendant sa correction ne laisse aucune réponse', () => {
+  const { correction, ...devoir } = devoirCorrige(3, 5);
+  bacASable.state = { devoirs: [], attempts: [] };
+  appli('enregistrerCorrection')(devoir, correction);
+  assert.equal(bacASable.state.attempts.length, 0);
+  assert.equal(devoir.correction, undefined);
+});
+
+test('seul un défaut classé mineur laisse passer un sujet', () => {
+  const bloquants = c => { const r = appli('defautsBloquants')(c); return r && [...r]; };
+  const p = (gravite, defaut = 'd') => ({ gravite, defaut });
+  assert.deepEqual(bloquants({ ok: true }), []);
+  assert.deepEqual(bloquants({ ok: false, problemes: [p('mineur')] }), []);
+  assert.deepEqual(bloquants({ ok: false, problemes: [p('mineur'), p('bloquant', 'faux')] }), ['faux']);
+  assert.deepEqual(bloquants({ ok: true, problemes: [p('bloquant', 'faux')] }), ['faux'], 'contradiction : le défaut gagne');
+  assert.deepEqual(bloquants({ ok: false, problemes: [p('inventé'), 'texte seul'] }), ['d', 'texte seul']);
+  const nonDecrit = { ok: false, problemes: [{ gravite: 'bloquant', description: 'faux' }, p('mineur')] };
+  for (const c of [null, 'ok', {}, { ok: false }, { ok: 'true' }, { ok: false, problemes: [{}] }, nonDecrit]) assert.equal(bloquants(c), null);
+});
+
+test("le JSON de l'IA est lu même entouré d'une phrase ou de balises", () => {
+  const lire = t => appli('lireJSONReponse')(t).ok;
+  for (const t of ['{"ok":true}', '```json\n{"ok":true}\n```', 'Tout est juste.\n{"ok":true}\nVoilà.']) assert.equal(lire(t), true);
+  for (const t of ['Tout est bon', '{"ok":tr', '']) assert.throws(() => lire(t), { name: 'SyntaxError' });
 });
 
 // ── Reprise des erreurs d'un devoir blanc ──
@@ -1039,15 +1091,15 @@ test('une question illisible sans points ne fait pas rejeter la correction', () 
   assert.equal(appli('validerCorrection')(corrigeType(8, null), exercices), null, 'lisible sans points : toujours refusé');
 });
 
-test("une relecture illisible compte comme un refus, sans message technique pour l'élève", async () => {
+test("une relecture illisible est redemandée une fois, et ne valide jamais le sujet", async () => {
   const scenario = async textes => {
     bacASable.state = { accessCode: 'c', profile: { niveau: '5ème' } };
     bacASable.fetch = async () => new Response(JSON.stringify({ content: [{ type: 'text', text: textes.shift() }] }));
     return appli('creerSujet')([{ titre: 't', resume: 'r', notions: [] }], 30, 'entrainement').catch(e => e);
   };
   const sujet = JSON.stringify(sujetType());
-  assert.equal((await scenario([sujet, 'Tout est bon !', sujet, '{"ok":true}'])).titre, 'Triangles');
-  assert.match((await scenario([sujet, 'Tout est bon !', sujet, 'Parfait'])).message, /contenait une erreur/);
+  assert.equal((await scenario([sujet, 'Tout est bon !', '{"ok":true}'])).titre, 'Triangles');
+  assert.match((await scenario([sujet, 'Tout est bon !', 'Parfait'])).message, /relecture n'a pas abouti/);
 });
 
 test("le quiz d'un défi ne demande pas de figures, le quiz de révision si", async () => {
@@ -1166,6 +1218,7 @@ test('copie rendue : note provisoire gardée, un seul envoi à la fois, premièr
   bacASable.fetch = () => { appels++; return new Promise(r => { repondre = c => r(new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(c) }] }))); }); };
   try {
     const devoir = { id: 'd6', ...appli('validerSujet')(sujetType()), correction: null };
+    bacASable.state.devoirs = [devoir];
     appli('renderCopie')(devoir);
     // Copie en partie illisible : la correction payée reste dans le devoir, rien dans le suivi
     let envoi = ecran.envoyer([]);

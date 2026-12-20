@@ -313,8 +313,12 @@ const PLANS_DEVOIR = {
   ]
 };
 
-// Sujet d'un devoir blanc à partir de 1 à 3 cours. problemes : défauts du premier essai à corriger.
-function devoirPrompt(niveau, cours, duree, difficultyId, problemes = []) {
+// Format JSON d'un sujet, commun à sa création et à sa correction.
+const FORMAT_SUJET = `Réponds UNIQUEMENT avec un JSON valide, sans texte autour, sans balises markdown, au format :
+{"titre": "...", "exercices": [{"titre": "...", "enonce": "situation et données communes", "figure": null, "questions": [{"texte": "...", "notion": "...", "points": 2, "corrige": "..."}]}]}`;
+
+// Sujet d'un devoir blanc à partir de 1 à 3 cours.
+function devoirPrompt(niveau, cours, duree, difficultyId) {
   const { label, guidance } = difficultyById(difficultyId);
   const sources = cours.map((c, i) => `Cours ${i + 1} : ${c.titre}
 Résumé : ${c.resume}
@@ -341,17 +345,38 @@ ${calibrationNote(niveau)}
 ${FORMAT_FIGURES}
 La figure se place au niveau de l'exercice, une au plus par exercice.
 Refais chaque calcul pas à pas avant de finaliser : données cohérentes, résultats justes et réalistes.
-${problemes.length ? `Un premier sujet avait ces défauts, évite-les :\n${problemes.map(p => `- ${p}`).join('\n')}\n` : ''}Réponds UNIQUEMENT avec un JSON valide, sans texte autour, sans balises markdown, au format :
-{"titre": "...", "exercices": [{"titre": "...", "enonce": "situation et données communes", "figure": null, "questions": [{"texte": "...", "notion": "...", "points": 2, "corrige": "..."}]}]}`;
+${FORMAT_SUJET}`;
+}
+
+// Correction d'un sujet refusé : seuls les défauts trouvés sont repris, le reste est déjà bon.
+function corrigerSujetPrompt(niveau, sujet, duree, defauts) {
+  return `Tu es professeur de mathématiques en ${niveau} (collège, France). Ce devoir sur table de ${duree} minutes, noté sur 20 et fait sans calculatrice, a été relu avant d'être distribué :
+${JSON.stringify(sujet)}
+
+Défauts trouvés :
+${defauts.map(d => `- ${d}`).join('\n')}
+
+Corrige ces défauts et recopie tout le reste sans le changer. Si un défaut est difficile à réparer, remplace la question par une autre, plus simple, sur la même notion et avec les mêmes points. Garde le même plan d'exercices ; le total fait exactement 20, par multiples de 0,5.
+Refais chaque calcul des questions modifiées : l'énoncé, la figure et le corrigé doivent concorder.
+Écris les formules en texte simple (3/4, ×, ², ÷), sans LaTeX.
+${FORMAT_FIGURES}
+La figure se place au niveau de l'exercice, une au plus par exercice ; mets "figure": null si l'exercice peut s'en passer.
+${FORMAT_SUJET}`;
 }
 
 // Relecture du sujet avant de le donner à l'élève, dans un appel séparé qui refait tout.
 function controleDevoirPrompt(niveau, sujet, duree) {
   return `Tu relis un devoir de mathématiques de ${niveau} (collège, France), prévu pour ${duree} minutes sans calculatrice, avant de le distribuer. Résous d'abord chaque question toi-même à partir de l'énoncé et de la figure, sans te fier au corrigé, puis compare.
-Signale seulement les défauts qui gêneraient l'élève ou fausseraient la note : résultat du corrigé faux, donnée manquante ou contradictoire, figure qui ne correspond pas à l'énoncé, question impossible, calcul trop lourd à la main, devoir nettement trop long ou notion hors du programme de ${niveau}. Ne signale pas les questions de style.
-Les figures sont décrites par leurs mesures et dessinées à l'élève ; il ne voit pas les mesures absentes de "affiche".
+Classe chaque défaut :
+- "bloquant" : il empêche de répondre ou fausse la note. Résultat du corrigé faux, donnée manquante ou contradictoire, figure qui contredit l'énoncé, question impossible, calcul infaisable à la main, notion hors du programme de ${niveau} ;
+- "mineur" : l'élève peut quand même répondre juste. Formulation perfectible, corrigé peu détaillé, devoir un peu long, arrondi sans conséquence.
+Ne signale ni le style, ni un point que tu as vérifié et trouvé juste.
+Les figures sont décrites par leurs mesures et dessinées à l'élève, avec le nom des points. Ce qu'il y lit :
+- triangle et parallélogramme : seulement les mesures listées dans "affiche", et un « ? » sur "inconnue" ; les mesures non affichées sont voulues, ce n'est un défaut que si l'élève en a besoin et ne les trouve pas non plus dans l'énoncé ;
+- cercle : le rayon, ou le diamètre si "affiche" le demande ; droites parallèles : l'angle donné et un « ? » sur l'angle cherché ;
+- triangle-hauteur : la base et la hauteur ; rectangle, pavé, cylindre : toutes les mesures, même sans "affiche" ; quadrillage : les points, les tracés et la taille d'un carreau.
 Devoir : ${JSON.stringify(sujet)}
-Réponds UNIQUEMENT avec un JSON valide, sans texte autour : {"ok": true} ou {"ok": false, "problemes": ["..."]}`;
+Réponds UNIQUEMENT avec un JSON valide, sans texte autour : {"ok": true} s'il n'y a aucun défaut, sinon {"ok": false, "problemes": [{"gravite": "bloquant", "defaut": "exercice 1, question 2 : ce qui ne va pas, et la valeur juste"}]}`;
 }
 
 // Correction d'une copie photographiée : points par question, raisonnement, calcul et rédaction.

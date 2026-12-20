@@ -52,11 +52,22 @@ async function callClaude(accessCode, messages, { maxTokens = 1024, system = und
   return data.content.map(block => block.text || '').join('');
 }
 
-// Envoie un prompt qui doit renvoyer du JSON, et parse la réponse (en tolérant les ```json ... ``` autour).
+// Lit l'objet JSON d'une réponse de l'IA, même entouré de ``` ou d'une phrase ; SyntaxError s'il n'y en a pas.
+function lireJSONReponse(texte) {
+  const nettoye = texte.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  try {
+    return JSON.parse(nettoye);
+  } catch (err) {
+    const debut = nettoye.indexOf('{'), fin = nettoye.lastIndexOf('}');
+    if (debut < 0 || fin < debut) throw err;
+    return JSON.parse(nettoye.slice(debut, fin + 1));
+  }
+}
+
+// Envoie un prompt qui doit renvoyer du JSON, et lit la réponse.
 async function callClaudeJSON(accessCode, content, { maxTokens = 1500, system, tache } = {}) {
   const text = await callClaude(accessCode, [{ role: 'user', content }], { maxTokens, system, tache });
-  const cleaned = text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-  return JSON.parse(cleaned);
+  return lireJSONReponse(text);
 }
 
 // ── Notifications et défis ──
