@@ -923,7 +923,8 @@ test("le sujet cache le corrigé, et tous les textes de l'IA sont échappés", (
   const brut = corrigeType(8, 3, { commentaire: PIEGE, lu: PIEGE });
   brut.pointsForts = [PIEGE];
   const html = appli('correctionDevoirHtml')(devoir, appli('validerCorrection')(brut, devoir.exercices));
-  assert.ok(!html.includes('<img src=x') && html.includes('11 / 20') && html.includes('Donc 40 m²'));
+  assert.ok(!html.includes('<img src=x') && html.includes('11 / 20'));
+  assert.ok(!html.includes('Donc 40 m²'), 'question ratée : corrigé caché tant qu\'elle n\'est pas refaite');
 });
 
 test("un devoir corrigé donne une réponse par question à l'espace parent", () => {
@@ -947,4 +948,58 @@ test('un sujet refusé à la relecture est refait une fois, puis abandonné', as
   assert.ok(refait.demandes.every(d => d.tache === 'devoir'));
   assert.ok(refait.demandes[2].messages[0].content.includes('corrigé faux'));
   assert.match((await scenario([sujetType(), ko, sujetType(), ko])).resultat.message, /erreur/);
+});
+
+// ── Reprise des erreurs d'un devoir blanc ──
+const devoirCorrige = (p1, p2) => {
+  const devoir = { id: 'd2', duree: 30, ...appli('validerSujet')(sujetType()) };
+  devoir.correction = appli('validerCorrection')(corrigeType(p1, p2), devoir.exercices);
+  return devoir;
+};
+
+test('seules les questions sans tous leurs points sont à refaire, et leur corrigé reste caché', () => {
+  const devoir = devoirCorrige(8, 5);
+  assert.deepEqual([...appli('questionsARefaire')(devoir, devoir.correction)], ['E2Q1']);
+  assert.equal(appli('repriseProposee')(devoir), true);
+  const html = appli('correctionDevoirHtml')(devoir, devoir.correction);
+  assert.ok(html.includes('60°') && !html.includes('Donc 40 m²') && html.includes('Corrigé caché'));
+  devoir.debloque = true; // « Je bloque »
+  assert.ok(appli('correctionDevoirHtml')(devoir, devoir.correction).includes('Donc 40 m²'));
+  assert.equal(appli('repriseProposee')(devoir), false);
+  assert.equal(appli('repriseProposee')(devoirCorrige(8, 12)), false, 'tout juste : rien à refaire');
+});
+
+test("une question illisible n'est pas à refaire (sa note est provisoire, pas fausse)", () => {
+  const devoir = { id: 'd3', ...appli('validerSujet')(sujetType()) };
+  const correction = appli('validerCorrection')(corrigeType(8, 5, { lisible: false }), devoir.exercices);
+  assert.equal(appli('questionsARefaire')(devoir, correction).length, 0);
+});
+
+test("le retour de reprise exige chaque question refaite et ne garde que des valeurs connues", () => {
+  const valider = appli('validerReprise');
+  const r = valider({ questions: [{ id: 'E2Q1', lu: ' 40 ', statut: 'inventé', etapes: ['a', 3, '', 'b', 'c', 'd', 'e', 'f', 'g'], progres: 'p' }], bilan: 'ok' }, ['E2Q1']);
+  assert.equal(r.questions[0].statut, null);
+  assert.equal(r.questions[0].lu, '40');
+  assert.deepEqual([...r.questions[0].etapes], ['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.equal(valider({ questions: [{ id: 'E2Q1', lisible: false, statut: 'reussi' }] }, ['E2Q1']).questions[0].statut, null, 'illisible : pas de statut deviné');
+  assert.equal(valider({ questions: [] }, ['E2Q1']), null);
+  assert.equal(valider(null, ['E2Q1']), null);
+});
+
+test('après la reprise, le retour est affiché échappé, la note ne change pas et le corrigé apparaît', () => {
+  const devoir = devoirCorrige(8, 5);
+  const avant = devoir.correction.note;
+  devoir.reprise = appli('validerReprise')({ questions: [{ id: 'E2Q1', lu: PIEGE, statut: 'progres', progres: PIEGE, etapes: [PIEGE], conseil: PIEGE }], bilan: PIEGE }, ['E2Q1']);
+  const html = appli('correctionDevoirHtml')(devoir, devoir.correction);
+  assert.ok(!html.includes('<img src=x') && html.includes('En progrès') && html.includes('Donc 40 m²') && html.includes(`${avant} / 20`));
+  assert.equal(appli('repriseProposee')(devoir), false);
+});
+
+test("l'écran de reprise ne montre que les questions ratées, avec leur piste et sans corrigé", () => {
+  const devoir = devoirCorrige(8, 5);
+  devoir.correction.questions[1].commentaire = PIEGE;
+  const html = appli('repriseSujetHtml')(devoir);
+  assert.ok(html.includes('Justifie.') && !html.includes('Calcule C.') && !html.includes('Donc 40 m²') && !html.includes('<img src=x') && html.includes('Piste'));
+  const consigne = appli('repriseDevoirPrompt')('5ème', devoir, ['E2Q1']);
+  assert.ok(consigne.includes('E2Q1') && !consigne.includes('Calcule C.') && consigne.includes('Donc 40 m²'));
 });

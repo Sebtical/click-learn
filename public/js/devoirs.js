@@ -8,6 +8,8 @@ const MAX_SOURCES_DEVOIR = 3;         // cours ou chapitres par devoir
 const MAX_PHOTOS_COPIE = 6;
 const CRITERES_DEVOIR = [['raisonnement', 'Raisonnement'], ['calcul', 'Calcul'], ['redaction', 'Rédaction']];
 const NIVEAUX_CRITERE = { ok: '✓', partiel: '~', 'a-revoir': 'à revoir' };
+// Deuxième essai sur les questions ratées : il ne change pas la note, il sert à apprendre.
+const STATUTS_REPRISE = { reussi: '✅ Réussi cette fois', progres: '🟡 En progrès', 'a-revoir': '🔴 Encore à revoir' };
 
 // ── Contrôle de ce que renvoie l'IA (fonctions pures, testées) ──
 
@@ -59,6 +61,44 @@ function validerCorrection(objet, exercices) {
     questions, note: demiPoint(obtenus * 20 / totalDevoir(exercices)),
     pointsForts: liste(objet.pointsForts), conseilsRedaction: liste(objet.conseilsRedaction), priorites: liste(objet.priorites)
   };
+}
+
+// Questions à refaire après la correction : lisibles et sans tous les points (identifiants E1Q2…).
+function questionsARefaire(devoir, correction) {
+  return devoir.exercices.flatMap((ex, i) => ex.questions.map((q, j) => {
+    const c = correction.questions.find(x => x.id === idQuestionDevoir(i, j));
+    return c && c.lisible && c.points < q.points ? idQuestionDevoir(i, j) : null;
+  })).filter(Boolean);
+}
+
+// Le corrigé d'une question n'est montré que si elle a tous ses points, après la reprise, ou si l'élève bloque.
+function corrigeVisible(devoir, correction, id) {
+  return Boolean(devoir.reprise || devoir.debloque) || !questionsARefaire(devoir, correction).includes(id);
+}
+
+// Vrai tant qu'il reste des erreurs à refaire et que l'élève n'a ni renvoyé ses corrections ni demandé le corrigé.
+function repriseProposee(devoir) {
+  return Boolean(devoir.correction) && !devoir.reprise && !devoir.debloque && questionsARefaire(devoir, devoir.correction).length > 0;
+}
+
+// Remet en forme le retour sur les questions refaites ; null s'il en manque une (mieux vaut recommencer).
+function validerReprise(objet, ids) {
+  const recues = new Map((Array.isArray(objet?.questions) ? objet.questions : []).filter(Boolean).map(q => [q.id, q]));
+  const texte = v => (typeof v === 'string' ? v.trim() : '');
+  const questions = [];
+  for (const id of ids) {
+    const r = recues.get(id);
+    if (!r) return null;
+    const lisible = r.lisible !== false;
+    questions.push({
+      id, lu: texte(r.lu), lisible,
+      statut: lisible && Object.hasOwn(STATUTS_REPRISE, r.statut) ? r.statut : null,
+      progres: texte(r.progres),
+      etapes: (Array.isArray(r.etapes) ? r.etapes : []).map(texte).filter(Boolean).slice(0, 6),
+      conseil: texte(r.conseil)
+    });
+  }
+  return { questions, bilan: texte(objet.bilan) };
 }
 
 // Réponses enregistrées pour le suivi (espace parent) : une par question, juste si tous les points sont obtenus.
@@ -119,6 +159,33 @@ function sujetHtml(devoir) {
     ${devoir.exercices.map((ex, i) => exerciceHtml(ex, i)).join('')}`;
 }
 
+// Retour sur une question refaite : statut, progrès, le problème repris étape par étape, et un conseil.
+function repriseQuestionHtml(r) {
+  if (!r) return '';
+  return `
+      <div class="devoir-reprise">
+        <p><strong>${r.lisible ? (STATUTS_REPRISE[r.statut] || '🔁 Deuxième essai') : '🔁 Deuxième essai : illisible sur la photo'}</strong></p>
+        ${r.lu ? `<p class="subtitle">J'ai lu : ${echapperHtml(r.lu)}</p>` : ''}
+        ${r.progres ? `<p>${echapperHtml(r.progres)}</p>` : ''}
+        ${r.etapes.length ? `<p><strong>Reprenons ensemble :</strong></p><ol>${r.etapes.map(e => `<li>${echapperHtml(e)}</li>`).join('')}</ol>` : ''}
+        ${r.conseil ? `<p class="hint">${echapperHtml(r.conseil)}</p>` : ''}
+      </div>`;
+}
+
+// Énoncés des seules questions à refaire, avec la piste de la première correction (sans le corrigé).
+function repriseSujetHtml(devoir) {
+  const ids = questionsARefaire(devoir, devoir.correction);
+  return devoir.exercices.map((ex, i) => {
+    if (!ex.questions.some((q, j) => ids.includes(idQuestionDevoir(i, j)))) return '';
+    const piste = (q, j) => {
+      const id = idQuestionDevoir(i, j);
+      if (!ids.includes(id)) return ' <span class="subtitle">(déjà réussie)</span>';
+      return `<p class="hint">Piste : ${echapperHtml(devoir.correction.questions.find(x => x.id === id).commentaire)}</p>`;
+    };
+    return exerciceHtml(ex, i, piste);
+  }).join('');
+}
+
 // Correction : note, bilan, puis chaque question avec ce qui a été lu, les critères, le commentaire et le corrigé.
 function correctionDevoirHtml(devoir, correction) {
   const illisibles = correction.questions.filter(q => !q.lisible).length;
@@ -131,7 +198,10 @@ function correctionDevoirHtml(devoir, correction) {
       ${c.lu ? `<p class="subtitle">J'ai lu : ${echapperHtml(c.lu)}</p>` : ''}
       ${c.lisible && criteres ? `<div class="devoir-criteres">${criteres}</div>` : ''}
       <p class="${c.lisible && c.points >= q.points ? 'ok' : 'hint'}">${echapperHtml(c.commentaire)}</p>
-      <details><summary>Voir le corrigé</summary>${texteRicheHtml(q.corrige)}</details>`;
+      ${repriseQuestionHtml(devoir.reprise?.questions.find(x => x.id === c.id))}
+      ${corrigeVisible(devoir, correction, c.id)
+        ? `<details><summary>Voir le corrigé</summary>${texteRicheHtml(q.corrige)}</details>`
+        : '<p class="subtitle">🔒 Corrigé caché : refais d\'abord cette question avec la piste ci-dessus.</p>'}`;
   };
   return `
     ${enTete(echapperHtml(devoir.titre), 'Correction de ton devoir blanc', 'Maths')}
@@ -141,6 +211,7 @@ function correctionDevoirHtml(devoir, correction) {
       ${bloc('💪 Ce que tu as réussi', correction.pointsForts)}
       ${bloc('✍️ Pour mieux rédiger', correction.conseilsRedaction)}
       ${bloc('🎯 À retravailler en premier', correction.priorites)}
+      ${devoir.reprise?.bilan ? `<h3>🔁 Après tes corrections</h3>${texteRicheHtml(devoir.reprise.bilan)}` : ''}
     </section>
     ${devoir.exercices.map((ex, i) => exerciceHtml(ex, i, suite(i))).join('')}
     <p class="subtitle">Correction faite par une IA : elle peut se tromper. Si un point te semble injuste, montre ta copie à un parent ou à ton professeur.</p>`;
@@ -150,7 +221,7 @@ function correctionDevoirHtml(devoir, correction) {
 
 // Liste des devoirs, du plus récent au plus ancien.
 function renderDevoirs() {
-  const etat = d => d.correction ? `${fmtNum(d.correction.note)} / 20` : d.commenceLe ? 'À rendre' : 'À faire';
+  const etat = d => d.correction ? `${fmtNum(d.correction.note)} / 20${repriseProposee(d) ? ' · erreurs à refaire' : ''}` : d.commenceLe ? 'À rendre' : 'À faire';
   app.innerHTML = `
     <div class="card card-wide">
       ${enTete('Devoirs blancs', 'Entraîne-toi comme en classe.', 'Maths')}
@@ -257,18 +328,20 @@ function renderSujet(devoir) {
   });
 }
 
-// Photos de la copie (une page à la fois, comme pour un exercice), puis correction.
-function renderCopie(devoir) {
+// Écran de photos de copie (une page à la fois, comme pour un exercice), commun au rendu et à la reprise.
+// envoyer(images) fait l'appel et renvoie la suite à afficher (fonction), ou lève une erreur lisible.
+function ecranPhotosCopie({ titre, avant = '', libelle, retour, attente, envoyer }) {
   const fichiers = [], urls = [];
   app.innerHTML = `
     <div class="card card-wide">
-      ${enTete('Rends ta copie', echapperHtml(devoir.titre), 'exercice')}
+      ${enTete(titre, '', 'exercice')}
+      ${avant}
       <p>Photographie chaque page bien à plat, avec de la lumière (${MAX_PHOTOS_COPIE} photos au plus). Cache ton nom si tu l'as écrit.</p>
       <input type="file" accept="image/*" capture="environment" multiple id="copie-photo">
       <div id="preview" class="thumb-row"></div>
       <div class="actions">
-        <button id="analyze-btn" disabled>Corriger ma copie</button>
-        <button id="cancel-btn" class="secondary">Retour au sujet</button>
+        <button id="analyze-btn" disabled>${libelle}</button>
+        <button id="cancel-btn" class="secondary">Retour</button>
       </div>
       <p id="copie-info" class="subtitle" role="status"></p>
       <p id="capture-error" class="error"></p>
@@ -285,32 +358,65 @@ function renderCopie(devoir) {
     bouton.disabled = fichiers.length === 0;
     updatePhotoPreview(fichiers, urls);
   });
-  document.getElementById('cancel-btn').addEventListener('click', () => { revokePreviewUrls(urls); renderSujet(devoir); });
+  document.getElementById('cancel-btn').addEventListener('click', () => { revokePreviewUrls(urls); retour(); });
   bouton.addEventListener('click', async () => {
     erreur.textContent = '';
     bouton.disabled = true;
     bouton.textContent = 'Correction...';
-    info.textContent = 'Je lis ta copie question par question. Garde l\'écran allumé.';
+    info.textContent = attente;
     setCaptureControlsDisabled('copie-photo', true);
     try {
       const images = await Promise.all(fichiers.map(f => resizeImageToBase64(f)));
-      const reponse = await callClaudeJSON(state.accessCode, [
+      const suite = await envoyer([
         { type: 'text', text: `Voici la copie de l'élève (${images.length} page${images.length > 1 ? 's' : ''}, dans l'ordre).` },
         ...images.map(img => imageContentBlock(img.base64, img.mediaType))
-      ], { system: correctionDevoirPrompt(state.profile.niveau, devoir), maxTokens: 6000, tache: 'devoir' });
-      const correction = validerCorrection(reponse, devoir.exercices);
-      if (!correction) throw new Error('la correction est incomplète, réessaie');
-      if (!bouton.isConnected) return; // copie abandonnée pendant la correction
+      ]);
+      if (!bouton.isConnected) return; // écran quitté pendant la correction : le résultat éventuel est déjà enregistré
       revokePreviewUrls(urls);
-      // Une réponse illisible laisse la note provisoire : rien n'est enregistré tant que l'élève n'a pas choisi
-      if (correction.questions.every(q => q.lisible)) enregistrerCorrection(devoir, correction);
-      renderCorrectionDevoir(devoir, correction);
+      suite();
     } catch (err) {
       erreur.textContent = `Erreur de correction : ${err instanceof SyntaxError ? "réponse de l'IA illisible, réessaie" : err.message}`;
       info.textContent = '';
       bouton.disabled = false;
-      bouton.textContent = 'Corriger ma copie';
+      bouton.textContent = libelle;
       if (bouton.isConnected) setCaptureControlsDisabled('copie-photo', false);
+    }
+  });
+}
+
+// Rendu de la copie : correction notée sur 20.
+function renderCopie(devoir) {
+  ecranPhotosCopie({
+    titre: 'Rends ta copie', avant: `<p class="subtitle">${echapperHtml(devoir.titre)}</p>`, libelle: 'Corriger ma copie',
+    retour: () => renderSujet(devoir), attente: 'Je lis ta copie question par question. Garde l\'écran allumé.',
+    envoyer: async contenu => {
+      const reponse = await callClaudeJSON(state.accessCode, contenu, { system: correctionDevoirPrompt(state.profile.niveau, devoir), maxTokens: 6000, tache: 'devoir' });
+      const correction = validerCorrection(reponse, devoir.exercices);
+      if (!correction) throw new Error('la correction est incomplète, réessaie');
+      // Une réponse illisible laisse la note provisoire : rien n'est enregistré tant que l'élève n'a pas choisi
+      if (correction.questions.every(q => q.lisible)) enregistrerCorrection(devoir, correction);
+      return () => renderCorrectionDevoir(devoir, correction);
+    }
+  });
+}
+
+// Reprise des erreurs : l'élève refait sur papier les questions ratées, avec les pistes, puis renvoie une photo.
+// La note ne change pas ; le retour reprend le problème étape par étape, puis le corrigé devient visible.
+function renderReprise(devoir) {
+  const ids = questionsARefaire(devoir, devoir.correction);
+  ecranPhotosCopie({
+    titre: 'Je refais mes erreurs',
+    avant: `<p class="hint">Sur une nouvelle feuille, refais seulement ces questions en suivant les pistes. Écris le numéro, la propriété utilisée, le calcul et une phrase de conclusion.</p>
+      ${repriseSujetHtml(devoir)}`,
+    libelle: 'Envoyer mes corrections',
+    retour: () => renderCorrectionDevoir(devoir), attente: 'Je regarde ce que tu as corrigé. Garde l\'écran allumé.',
+    envoyer: async contenu => {
+      const reponse = await callClaudeJSON(state.accessCode, contenu, { system: repriseDevoirPrompt(state.profile.niveau, devoir, ids), maxTokens: 6000, tache: 'devoir' });
+      const reprise = validerReprise(reponse, ids);
+      if (!reprise) throw new Error('le retour est incomplet, réessaie');
+      devoir.reprise = { ...reprise, date: new Date().toISOString() };
+      saveState(state);
+      return () => renderCorrectionDevoir(devoir);
     }
   });
 }
@@ -325,17 +431,27 @@ function enregistrerCorrection(devoir, correction) {
 
 function renderCorrectionDevoir(devoir, correction = devoir.correction) {
   const provisoire = !devoir.correction;
+  const aReprendre = !provisoire && repriseProposee(devoir);
   app.innerHTML = `
     <div class="card card-wide">
       ${correctionDevoirHtml(devoir, correction)}
       <div class="actions">
-        ${provisoire ? '<button id="copie-reprendre">📷 Reprendre ma copie en photo</button><button id="copie-garder" class="secondary">Garder cette note</button>' : '<button id="devoir-autre">📝 Nouveau devoir blanc</button>'}
+        ${provisoire ? '<button id="copie-reprendre">📷 Reprendre ma copie en photo</button><button id="copie-garder" class="secondary">Garder cette note</button>'
+          : aReprendre ? '<button id="reprise-btn">✏️ Je refais mes erreurs</button><button id="debloque-btn" class="secondary">Je bloque : montre-moi le corrigé</button>'
+          : '<button id="devoir-autre">📝 Nouveau devoir blanc</button>'}
         <button id="devoir-retour" class="secondary">Mes devoirs</button>
       </div>
     </div>`;
   window.scrollTo(0, 0);
   document.getElementById('copie-reprendre')?.addEventListener('click', () => renderCopie(devoir));
   document.getElementById('copie-garder')?.addEventListener('click', () => { enregistrerCorrection(devoir, correction); renderCorrectionDevoir(devoir); });
+  document.getElementById('reprise-btn')?.addEventListener('click', () => renderReprise(devoir));
+  document.getElementById('debloque-btn')?.addEventListener('click', () => {
+    if (!confirm('Le corrigé de toutes les questions va s\'afficher. Tu pourras toujours refaire tes erreurs sur papier ensuite, mais sans nouveau retour. On y va ?')) return;
+    devoir.debloque = true;
+    saveState(state);
+    renderCorrectionDevoir(devoir);
+  });
   document.getElementById('devoir-autre')?.addEventListener('click', renderNouveauDevoir);
   document.getElementById('devoir-retour').addEventListener('click', renderDevoirs);
 }
