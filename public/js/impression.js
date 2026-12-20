@@ -1,6 +1,7 @@
 // Impression d'un devoir blanc : le sujet est mis en page en A4, dessiné en noir et blanc, puis assemblé
 // en PDF. Le téléphone ouvre son menu de partage, qui propose « Imprimer » (window.print n'est pas fiable
-// dans une appli ajoutée à l'écran d'accueil). Aucun texte n'est inséré en HTML ici : il est dessiné.
+// dans une appli ajoutée à l'écran d'accueil). Les pages peuvent aussi partir en images, pour les applis
+// d'imprimante qui n'acceptent pas les PDF dans ce menu (Phomemo). Aucun texte n'est inséré en HTML ici : il est dessiné.
 
 // ── Réglages ──
 const FEUILLE = { largeur: 794, hauteur: 1123, marge: 60 }; // A4 à 96 points par pouce
@@ -156,8 +157,8 @@ function imageFigure({ svg, largeur, hauteur }) {
   });
 }
 
-// Dessine le sujet page par page et renvoie le PDF (Blob).
-async function preparerPdfDevoir(devoir) {
+// Dessine le sujet page par page ; renvoie une image JPEG par page ({ blob, largeur, hauteur }).
+async function dessinerPagesDevoir(devoir) {
   const canvas = document.createElement('canvas');
   canvas.width = FEUILLE.largeur * FEUILLE_NETTETE;
   canvas.height = FEUILLE.hauteur * FEUILLE_NETTETE;
@@ -178,25 +179,48 @@ async function preparerPdfDevoir(devoir) {
     }
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
     if (!blob) throw new Error('page impossible à dessiner');
-    images.push({ jpeg: new Uint8Array(await blob.arrayBuffer()), largeur: canvas.width, hauteur: canvas.height });
+    images.push({ blob, largeur: canvas.width, hauteur: canvas.height });
   }
-  return new Blob([pdfDepuisImages(images)], { type: 'application/pdf' });
+  return images;
 }
 
-// Branche le bouton « Imprimer le sujet » : le PDF est préparé dès l'affichage, car l'iPhone n'ouvre
-// le menu de partage que juste après un toucher.
+// Prépare les fichiers à partager : le PDF du sujet, et une image par page.
+async function preparerFichiersDevoir(devoir) {
+  const nom = `devoir-blanc-${nomSimple(devoir.titre) || 'maths'}`;
+  const pages = await dessinerPagesDevoir(devoir);
+  const pourPdf = await Promise.all(pages.map(async p => ({ ...p, jpeg: new Uint8Array(await p.blob.arrayBuffer()) })));
+  return {
+    pdf: new File([pdfDepuisImages(pourPdf)], `${nom}.pdf`, { type: 'application/pdf' }),
+    images: pages.map((p, i) => new File([p.blob], `${nom}-page-${i + 1}.jpg`, { type: 'image/jpeg' }))
+  };
+}
+
+// Boutons d'envoi en images : tout le sujet, puis chaque page, car une appli peut n'accepter qu'une image à la fois.
+function boutonsImagesHtml(nbPages) {
+  const pages = nbPages > 1 ? Array.from({ length: nbPages }, (_, i) => `<button class="secondary" data-page="${i}">Page ${i + 1}</button>`).join('') : '';
+  return `<button class="secondary" data-page="toutes">🖼️ Envoyer en images</button>${pages}`;
+}
+
+// Branche « Imprimer le sujet » et l'envoi en images : les fichiers sont préparés dès l'affichage, car
+// l'iPhone n'ouvre le menu de partage que juste après un toucher.
 function brancherImpression(devoir) {
   const bouton = document.getElementById('devoir-imprimer'), info = document.getElementById('devoir-imprimer-info');
-  let pdf = null;
-  preparerPdfDevoir(devoir)
-    .then(blob => { pdf = blob; bouton.disabled = false; })
-    .catch(err => { info.textContent = `Impression impossible : ${err.message}`; });
-  bouton.addEventListener('click', async () => {
+  const zoneImages = document.getElementById('devoir-images'), aide = info.textContent;
+  const envoyer = async (fichiers, titre) => {
     try {
-      const mode = await partagerFichier(pdf, `devoir-blanc-${nomSimple(devoir.titre) || 'maths'}.pdf`, devoir.titre);
-      info.textContent = mode === 'telechargement' ? 'Sujet téléchargé : ouvre le fichier pour l\'imprimer.' : '';
+      const mode = await partagerFichiers(fichiers, titre);
+      info.textContent = mode === 'telechargement' ? 'Sujet téléchargé : ouvre le fichier pour l\'imprimer.' : aide;
     } catch (err) {
       if (err.name !== 'AbortError') info.textContent = `Impression impossible : ${err.message}`; // AbortError : partage annulé
     }
-  });
+  };
+
+  preparerFichiersDevoir(devoir).then(({ pdf, images }) => {
+    bouton.disabled = false;
+    bouton.addEventListener('click', () => envoyer([pdf], devoir.titre));
+    // Images envoyées sans titre : un texte joint pourrait écarter les applis qui ne prennent que des photos
+    zoneImages.innerHTML = boutonsImagesHtml(images.length);
+    zoneImages.querySelectorAll('button').forEach(b => b.addEventListener('click', () =>
+      envoyer(b.dataset.page === 'toutes' ? images : [images[Number(b.dataset.page)]])));
+  }).catch(err => { info.textContent = `Impression impossible : ${err.message}`; });
 }

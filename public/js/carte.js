@@ -350,7 +350,7 @@ function enregistrerCarteImage(images, titre) {
   return partagerFichier(etoile ? images.etoile : images.pile, nomFichierCarte(titre), titre);
 }
 
-// ── Partage d'un fichier (image d'une carte, PDF d'un devoir) ──
+// ── Partage de fichiers (image d'une carte, PDF ou pages d'un devoir) ──
 
 // Titre réduit à des lettres, chiffres et tirets, pour un nom de fichier ; vide si rien n'est utilisable.
 function nomSimple(titre) {
@@ -359,16 +359,22 @@ function nomSimple(titre) {
 }
 
 // Ouvre le menu de partage du téléphone avec ce fichier, sinon le télécharge ; renvoie le mode utilisé.
-async function partagerFichier(blob, nom, titre) {
-  const fichier = new File([blob], nom, { type: blob.type });
-  if (navigator.canShare?.({ files: [fichier] })) {
-    await navigator.share({ files: [fichier], title: titre }); // aucun « await » avant : le toucher reste valable
+function partagerFichier(blob, nom, titre) {
+  return partagerFichiers([new File([blob], nom, { type: blob.type })], titre);
+}
+
+// Même chose pour plusieurs fichiers (File) envoyés ensemble ; titre facultatif.
+async function partagerFichiers(fichiers, titre) {
+  if (navigator.canShare?.({ files: fichiers })) {
+    await navigator.share({ files: fichiers, ...(titre ? { title: titre } : {}) }); // aucun « await » avant : le toucher reste valable
     return 'partage';
   }
-  const lien = document.createElement('a');
-  lien.href = URL.createObjectURL(blob);
-  lien.download = nom;
-  lien.click();
-  setTimeout(() => URL.revokeObjectURL(lien.href), 10000);
+  for (const fichier of fichiers) {
+    const lien = document.createElement('a');
+    lien.href = URL.createObjectURL(fichier);
+    lien.download = fichier.name;
+    lien.click();
+    setTimeout(() => URL.revokeObjectURL(lien.href), 10000);
+  }
   return 'telechargement';
 }

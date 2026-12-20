@@ -407,7 +407,8 @@ function renderSujet(devoir) {
         <button id="devoir-retour" class="secondary">Retour</button>
       </div>
       <button id="devoir-imprimer" class="secondary wide" disabled>🖨️ Imprimer le sujet</button>
-      <p id="devoir-imprimer-info" class="subtitle" role="status">Dans le menu qui s'ouvre, choisis « Imprimer ».</p>
+      <div id="devoir-images" class="actions"></div>
+      <p id="devoir-imprimer-info" class="subtitle" role="status">Dans le menu qui s'ouvre, choisis « Imprimer ». Avec l'appli de ton imprimante (Phomemo…), envoie plutôt le sujet en images ; si elle n'apparaît pas, envoie une page à la fois.</p>
       <button id="devoir-supprimer" class="link">Supprimer ce devoir</button>
     </div>`;
   brancherImpression(devoir);

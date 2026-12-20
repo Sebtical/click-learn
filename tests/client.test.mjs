@@ -976,6 +976,24 @@ test("la relecture sait quelles mesures l'élève voit, pour chaque type de figu
   assert.ok(appli('controleDevoirPrompt')('5ème', sujetType(), 30).includes('rectangle, pavé, cylindre : toutes les mesures'));
 });
 
+test("l'envoi en images propose tout le sujet, puis chaque page s'il y en a plusieurs", () => {
+  const pages = n => [...appli('boutonsImagesHtml')(n).matchAll(/data-page="(\w+)"/g)].map(m => m[1]);
+  assert.deepEqual(pages(1), ['toutes']);
+  assert.deepEqual(pages(3), ['toutes', '0', '1', '2']);
+});
+
+test('plusieurs fichiers partent en un seul partage, ou sont tous téléchargés', async () => {
+  const partages = [], fichiers = [{ name: 'a.jpg' }, { name: 'b.jpg' }], origine = bacASable.navigator;
+  bacASable.navigator = { canShare: () => true, share: async d => { partages.push(d); } };
+  try {
+    assert.equal(await appli('partagerFichiers')(fichiers), 'partage');
+    assert.equal(partages.length, 1);
+    assert.ok(partages[0].files.length === 2 && !('title' in partages[0]));
+  } finally {
+    bacASable.navigator = origine;
+  }
+});
+
 test('un devoir supprimé pendant sa correction ne laisse aucune réponse', () => {
   const { correction, ...devoir } = devoirCorrige(3, 5);
   bacASable.state = { devoirs: [], attempts: [] };
