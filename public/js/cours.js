@@ -126,9 +126,11 @@ function apercuCoursHtml(extrait, imageDataUrls, matieres) {
 
 // Fiche détaillée d'un cours, avec la mention de sa source quand elle ne vient pas de la photo.
 function ficheDetailleeHtml(cours) {
-  const mention = cours.ficheSource === 'resume'
-    ? '<p class="subtitle">Rédigé à partir du résumé de ton cours, pas de ta photo : ton cahier fait foi.</p>'
-    : '';
+  const mentions = {
+    resume: 'Rédigé à partir du résumé de ton cours, pas de ta photo : ton cahier fait foi.',
+    chapitre: 'Cours approfondi rédigé par une IA : s\'il diffère de ton cahier, c\'est ton cahier qui compte.'
+  };
+  const mention = Object.hasOwn(mentions, cours.ficheSource) ? `<p class="subtitle">${mentions[cours.ficheSource]}</p>` : '';
   return `<section class="fiche-detail">${mention}${texteRicheHtml(cours.fiche)}</section>`;
 }
 
@@ -160,6 +162,7 @@ function ficheCoursHtml(cours, difficultes, apresQuiz = '') {
            ${cours.questions?.length ? `<button id="mini-quiz-btn">✅ Vérifier que j'ai compris</button>` : ''}`
         : `<button id="fiche-btn" class="secondary">📖 Plus de détails</button>
            <div id="fiche-detail"></div>`}
+      ${boutonDevoirHtml(cours.matiere)}
       <h2>Générer un parcours de révision</h2>
       <div class="actions" id="difficulty-choice">
         ${difficultes.map(d => `<button class="difficulty-btn" data-id="${d.id}" data-label="${echapperHtml(d.label)}">${echapperHtml(d.label)}</button>`).join('')}
@@ -169,6 +172,43 @@ function ficheCoursHtml(cours, difficultes, apresQuiz = '') {
       <button id="back-home" class="secondary">Retour à l'accueil</button>
     </div>
   `;
+}
+
+// Bouton « DST blanc » d'un cours ou d'un chapitre ; vide hors des maths, seule matière des devoirs blancs.
+function boutonDevoirHtml(matiere) {
+  return matiere === 'Maths' ? '<button id="dst-btn" class="secondary">📝 DST blanc sur ce cours</button>' : '';
+}
+
+// ── Chapitres de l'appli (Maths, Français) ──
+
+// Chapitre de l'appli sous la forme d'un cours : mêmes boutons et mêmes appels à l'IA qu'un cours photographié.
+// Son contenu créé par l'IA est gardé par classe dans l'état ; il reste sur l'appareil.
+function coursDuChapitre(etat, matiere, theme) {
+  const cle = [etat.profile.niveau, matiere, theme.id].join(':');
+  // Toujours le même objet : une réponse de l'IA arrivée après un changement d'écran y est bien enregistrée
+  const cours = (etat.chapitres[cle] ??= {});
+  return Object.assign(cours, {
+    matiere, theme: theme.id, titre: theme.titre, resume: theme.resume, notions: theme.notions, coursBase: theme.cours
+  });
+}
+
+// Écran du cours d'un chapitre : cours court et figures de l'appli, puis cours approfondi, carte mentale et DST.
+function chapitreCoursHtml(cours, figures = []) {
+  return `
+    <div class="card card-wide">
+      ${enTete(echapperHtml(cours.titre), `<span class="tag">${echapperHtml(cours.matiere)}</span>`, cours.matiere)}
+      <div class="cours-content">${cours.coursBase.split('\n\n').map(p => `<p>${echapperHtml(p).replace(/\n/g, '<br>')}</p>`).join('')}</div>
+      ${figures.map(f => `<div class="fig">${figureGeometrie(f) || ''}</div>`).join('')}
+      <button id="fiche-btn" class="secondary">📖 Cours approfondi</button>
+      <div id="fiche-detail"></div>
+      <button id="carte-btn" class="secondary">🧠 Carte mentale</button>
+      <div id="carte-zone"></div>
+      ${boutonDevoirHtml(cours.matiere)}
+      <div class="actions">
+        <button id="quiz-btn">Faire un quiz sur ce chapitre</button>
+        <button id="back-home" class="secondary">Retour</button>
+      </div>
+    </div>`;
 }
 
 // ── Correction d'un exercice photographié ──

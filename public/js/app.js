@@ -498,22 +498,16 @@ function renderLocalChapterQuizSetup(subject, theme) {
   document.getElementById('back-home').addEventListener('click', () => renderSubjectProgram(subject));
 }
 
+// Cours d'un chapitre de l'appli, avec cours approfondi et carte mentale à la demande (comme un cours photographié).
 function renderLessonContent(subject, theme) {
-  const paragraphs = theme.cours.split('\n\n').map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
+  const cours = coursDuChapitre(state, subject, theme);
+  app.innerHTML = chapitreCoursHtml(cours, theme.figures);
 
-  app.innerHTML = `
-    <div class="card card-wide">
-      <h1>📖 ${theme.titre}</h1>
-      <p class="tag">${subject}</p>
-      <div class="cours-content">${paragraphs}</div>
-      ${(theme.figures || []).map(f => `<div class="fig">${figureGeometrie(f)}</div>`).join('')}
-      <div class="actions">
-        <button id="quiz-btn">Faire un quiz sur ce chapitre</button>
-        <button id="back-home" class="secondary">Retour</button>
-      </div>
-    </div>
-  `;
-
+  document.getElementById('fiche-btn').addEventListener('click', e => onPlusDeDetails(cours, e.currentTarget));
+  document.getElementById('carte-btn').addEventListener('click', e => onCarteMentale(cours, e.currentTarget));
+  document.getElementById('dst-btn')?.addEventListener('click', () => renderNouveauDevoir({
+    cocher: s => s.theme === theme.id, retour: () => renderLessonContent(subject, theme)
+  }));
   document.getElementById('quiz-btn').addEventListener('click', () => renderLocalChapterQuizSetup(subject, theme));
   document.getElementById('back-home').addEventListener('click', () => renderSubjectProgram(subject));
 }
@@ -745,33 +739,40 @@ function renderLessonDetail(lesson) {
   document.getElementById('fiche-btn')?.addEventListener('click', e => onPlusDeDetails(lesson, e.currentTarget));
   document.getElementById('mini-quiz-btn')?.addEventListener('click', () => lancerMiniQuiz(lesson));
   document.getElementById('carte-btn')?.addEventListener('click', e => onCarteMentale(lesson, e.currentTarget));
+  document.getElementById('dst-btn')?.addEventListener('click', () => renderNouveauDevoir({
+    cocher: s => s.id === lesson.id, retour: () => renderLessonDetail(lesson)
+  }));
   document.querySelectorAll('.difficulty-btn').forEach(btn => {
     btn.addEventListener('click', () => onGenerateQuiz(lesson, btn.dataset.id, btn.dataset.label, btn));
   });
   document.getElementById('back-home').addEventListener('click', renderHome);
 }
 
-// « Plus de détails » : affiche la fiche détaillée, en la demandant d'abord à l'IA si le cours n'en a pas.
+// « Plus de détails » ou « Cours approfondi » : affiche la fiche, en la demandant d'abord à l'IA si le cours n'en a pas.
 // La fiche est gardée sur l'appareil : un seul appel payant par cours.
 async function onPlusDeDetails(lesson, btn) {
-  const zone = document.getElementById('fiche-detail');
+  const zone = document.getElementById('fiche-detail'), libelle = btn.textContent;
+  const chapitre = Boolean(lesson.coursBase); // chapitre de l'appli : on développe son cours, plutôt qu'un résumé
   if (!lesson.fiche) {
     btn.disabled = true;
-    btn.textContent = 'Rédaction de la fiche...';
+    btn.textContent = chapitre ? 'Rédaction du cours...' : 'Rédaction de la fiche...';
     try {
-      const reponse = await callClaudeJSON(state.accessCode, ficheDetailleePrompt(state.profile.niveau, lesson), {
-        system: SYSTEME_JSON, maxTokens: 5000
+      const consigne = chapitre ? coursApprofondiPrompt : ficheDetailleePrompt;
+      const reponse = await callClaudeJSON(state.accessCode, consigne(state.profile.niveau, lesson), {
+        system: SYSTEME_JSON, maxTokens: chapitre ? 6000 : 5000
       });
       const fiche = lireFiche(reponse?.fiche);
       if (!fiche) throw new Error('fiche vide, réessaie');
       lesson.fiche = fiche;
-      lesson.ficheSource = 'resume';
-      delete lesson.carte; // la carte sera refaite à partir de la fiche, source plus fidèle
+      lesson.ficheSource = chapitre ? 'chapitre' : 'resume';
+      // Cours photographié : la carte sera refaite à partir de la fiche, plus fidèle que le résumé.
+      // Chapitre de l'appli : sa carte vient déjà d'un cours sûr, elle est gardée.
+      if (!chapitre) delete lesson.carte;
       aRepartager(lesson); // la fiche rejoint l'espace parent
       enregistrerEtPartager();
     } catch (err) {
       btn.disabled = false;
-      btn.textContent = '📖 Plus de détails';
+      btn.textContent = libelle;
       zone.innerHTML = `<p class="error">Impossible de rédiger la fiche : ${echapperHtml(err.message)}</p>`;
       return;
     }

@@ -280,7 +280,7 @@ function renderDevoirs() {
           <span class="date">${new Date(d.createdAt).toLocaleDateString('fr-FR')}</span></li>`).join('')}</ul>
       <button id="back-home" class="secondary">Retour à l'accueil</button>
     </div>`;
-  document.getElementById('devoir-nouveau').addEventListener('click', renderNouveauDevoir);
+  document.getElementById('devoir-nouveau').addEventListener('click', () => renderNouveauDevoir());
   document.querySelectorAll('.lesson-list li').forEach(li => li.addEventListener('click', () => ouvrirDevoir(state.devoirs.find(d => d.id === li.dataset.id))));
   document.getElementById('back-home').addEventListener('click', renderHome);
 }
@@ -291,19 +291,28 @@ function ouvrirDevoir(devoir) {
   else renderSujet(devoir);
 }
 
-// Choix des cours (photographiés d'abord, puis chapitres de l'appli), de la durée et du niveau.
-function renderNouveauDevoir() {
+// Cours utilisables pour un devoir : photographiés d'abord, puis chapitres de l'appli (cours approfondi s'il existe).
+function sourcesDevoir() {
   const cours = state.lessons.filter(l => l.matiere === 'Maths').reverse();
-  const chapitres = THEMES_MATHS.map(t => ({ theme: t.id, titre: t.titre, resume: t.resume, notions: t.notions, fiche: t.cours }));
+  const chapitres = THEMES_MATHS.map(t => {
+    const c = coursDuChapitre(state, 'Maths', t);
+    return { theme: t.id, titre: t.titre, resume: t.resume, notions: t.notions, fiche: c.fiche || t.cours };
+  });
+  return { cours, chapitres };
+}
+
+// Choix des cours, de la durée et du niveau. Depuis un cours : cocher(source) le choisit d'avance, retour y ramène.
+function renderNouveauDevoir({ cocher = () => false, retour = renderDevoirs } = {}) {
+  const { cours, chapitres } = sourcesDevoir();
   const sources = [...cours, ...chapitres];
   const cases = (liste, decalage) => `<div class="devoir-sources">${liste.map((s, i) => `
-    <label class="choice-check"><input type="checkbox" name="source" value="${i + decalage}"><span>${echapperHtml(s.titre)}</span></label>`).join('')}</div>`;
+    <label class="choice-check"><input type="checkbox" name="source" value="${i + decalage}" ${cocher(s) ? 'checked' : ''}><span>${echapperHtml(s.titre)}</span></label>`).join('')}</div>`;
   app.innerHTML = `
     <div class="card card-wide">
       ${enTete('Nouveau devoir blanc', `Choisis 1 à ${MAX_SOURCES_DEVOIR} cours à réviser.`, 'Maths')}
       <h2>Tes cours de maths</h2>
       ${cours.length ? cases(cours, 0) : '<p class="subtitle">Aucun cours de maths en photo pour le moment. Ajoute ta leçon depuis l\'accueil, ou choisis un chapitre ci-dessous.</p>'}
-      <details${cours.length ? '' : ' open'}><summary>Chapitres de l'appli</summary>${cases(chapitres, cours.length)}</details>
+      <details${cours.length && !chapitres.some(cocher) ? '' : ' open'}><summary>Chapitres de l'appli</summary>${cases(chapitres, cours.length)}</details>
       <label>Durée <select id="devoir-duree">${DUREES_DEVOIR.map(d => `<option value="${d}">${d} minutes</option>`).join('')}</select></label>
       <label>Niveau <select id="devoir-niveau">${DIFFICULTIES.map(d => `<option value="${d.id}" ${d.id === 'entrainement' ? 'selected' : ''}>${d.label}</option>`).join('')}</select></label>
       <div class="actions">
@@ -323,7 +332,8 @@ function renderNouveauDevoir() {
     creer.disabled = nb === 0;
   };
   coches.forEach(c => c.addEventListener('change', actualiser));
-  document.getElementById('devoir-annuler').addEventListener('click', renderDevoirs);
+  actualiser(); // un cours peut être déjà coché
+  document.getElementById('devoir-annuler').addEventListener('click', retour);
   // Création du sujet : écran figé pendant l'attente, puis sujet enregistré et affiché
   creer.addEventListener('click', async () => {
     const choisies = coches.filter(c => c.checked).map(c => sources[Number(c.value)]);
@@ -529,6 +539,6 @@ function renderCorrectionDevoir(devoir) {
     saveState(state);
     renderCorrectionDevoir(devoir);
   });
-  document.getElementById('devoir-autre')?.addEventListener('click', renderNouveauDevoir);
+  document.getElementById('devoir-autre')?.addEventListener('click', () => renderNouveauDevoir());
   document.getElementById('devoir-retour').addEventListener('click', renderDevoirs);
 }

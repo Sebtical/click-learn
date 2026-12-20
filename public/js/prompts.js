@@ -138,14 +138,35 @@ ${FORMAT_FICHE}
 Réponds UNIQUEMENT avec un JSON valide, sans texte autour, sans balises markdown : {"fiche": "..."}`;
 }
 
+// Cours approfondi d'un chapitre de l'appli : part du cours court (coursBase), sûr, et le développe.
+function coursApprofondiPrompt(niveau, cours) {
+  return `Tu es un professeur bienveillant de ${cours.matiere} pour un(e) élève de ${niveau} (collège, France).
+Voici le cours court d'un chapitre, à développer :
+Titre : ${cours.titre}
+Notions : ${(cours.notions || []).join(', ')}
+Cours : ${cours.coursBase}
+
+Rédige le cours approfondi de ce chapitre, de 600 à 900 mots, qui permet de comprendre seul(e) et de préparer un contrôle. Pour chaque notion :
+- la définition ou la règle, expliquée avec des mots simples, et pourquoi elle est vraie ou à quoi elle sert ;
+- la méthode pas à pas ;
+- deux exemples corrigés en détail, un simple puis un plus difficile.
+Termine par une partie « Pièges à éviter » (les erreurs fréquentes et comment les repérer), une partie « Comment rédiger » avec une réponse modèle, et une partie « À retenir » de 3 à 5 lignes.
+Le cours court est juste : ne le contredis jamais. Reste dans ce chapitre et dans le programme de ${niveau}. N'annonce aucune figure : l'élève ne verra que ton texte.
+${estMatiereCalcul(cours.matiere) ? 'Refais chaque calcul des exemples avant de l\'écrire. Écris les formules en texte simple (3/4, ×, ², ÷), sans LaTeX.' : 'Vérifie que chaque exemple est correct et conforme à la règle énoncée.'}
+${calibrationNote(niveau)}
+${FORMAT_FICHE}
+Réponds UNIQUEMENT avec un JSON valide, sans texte autour, sans balises markdown : {"fiche": "..."}`;
+}
+
 // Carte mentale d'un cours : contenu seulement (l'appli la dessine). Source la plus fidèle disponible :
-// la fiche détaillée si elle existe, sinon le résumé, les notions et les explications d'un cours sur mesure.
+// la fiche détaillée si elle existe (ou le cours d'un chapitre de l'appli), sinon le résumé, les notions et les explications d'un cours sur mesure.
 // (Utilise CARTE_MAX_BRANCHES et CARTE_MAX_ELEMENTS de carte.js, lues au moment de l'appel.)
 function carteMentalePrompt(niveau, cours) {
   const explications = (cours.explications || []).map(e => `- ${e.notion} : ${e.methode}`).join('\n');
-  const source = cours.fiche
+  const fiche = cours.fiche || cours.coursBase;
+  const source = fiche
     ? `Fiche du cours :
-${cours.fiche}`
+${fiche}`
     : `Résumé : ${cours.resume}
 Notions : ${(cours.notions || []).join(', ')}${explications ? `
 Méthodes à retenir :

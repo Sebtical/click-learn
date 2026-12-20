@@ -14,6 +14,7 @@ const DEFAULT_STATE = {
   subjects: ['Maths', 'Français', 'Histoire-Géographie', 'SVT', 'Anglais', 'Physique-Chimie', 'Technologie'],
   lessons: [],
   quizzes: [],
+  chapitres: {},                // cours approfondis et cartes mentales des chapitres de l'appli (voir coursDuChapitre, cours.js)
   devoirs: [],                  // devoirs blancs : sujet, corrigé, correction (jamais les photos)
   attempts: [],
   progress: {},

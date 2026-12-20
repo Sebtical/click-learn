@@ -1211,3 +1211,45 @@ test('un défi ne pose jamais deux fois la même question', () => {
     assert.equal(new Set(cles).size, cles.length, c.theme.id);
   }
 });
+
+// ── Chapitres de l'appli : cours approfondi, carte mentale et DST ──
+test("un chapitre de l'appli garde son cours approfondi et sa carte, par classe", () => {
+  const etat = { profile: { niveau: '5ème' }, chapitres: {} }, theme = appli('THEMES_MATHS').find(t => t.id === 'triangles');
+  const cours = appli('coursDuChapitre')(etat, 'Maths', theme);
+  assert.equal(appli('coursDuChapitre')(etat, 'Maths', theme), cours, 'même objet à chaque ouverture : rien ne se perd pendant un appel');
+  cours.fiche = 'COURS LONG';
+  assert.equal(appli('coursDuChapitre')(JSON.parse(JSON.stringify(etat)), 'Maths', theme).fiche, 'COURS LONG', 'retrouvé après sauvegarde');
+  etat.profile.niveau = '4ème';
+  assert.equal(appli('coursDuChapitre')(etat, 'Maths', theme).fiche, undefined, 'autre classe : autre cours');
+});
+
+test("les consignes d'un chapitre partent de son cours, puis du cours approfondi s'il existe", () => {
+  const theme = appli('THEMES_FR')[0], cours = appli('coursDuChapitre')({ profile: { niveau: '5ème' }, chapitres: {} }, 'Français', theme);
+  const extrait = theme.cours.slice(0, 60);
+  assert.ok(appli('coursApprofondiPrompt')('5ème', cours).includes(extrait));
+  assert.ok(appli('carteMentalePrompt')('5ème', cours).includes(extrait));
+  cours.fiche = 'COURS LONG';
+  const carte = appli('carteMentalePrompt')('5ème', cours);
+  assert.ok(carte.includes('COURS LONG') && !carte.includes(extrait));
+});
+
+test("l'écran d'un chapitre propose cours approfondi et carte ; le DST seulement en maths", () => {
+  const ecran = (matiere, t) => appli('chapitreCoursHtml')(appli('coursDuChapitre')({ profile: { niveau: '5ème' }, chapitres: {} }, matiere, t), t.figures);
+  for (const [matiere, themes] of [['Maths', appli('THEMES_MATHS')], ['Français', appli('THEMES_FR')]]) for (const t of themes) {
+    const html = ecran(matiere, t);
+    assert.ok(html.includes('id="fiche-btn"') && html.includes('id="carte-btn"') && !/undefined|null/.test(html), t.id);
+    assert.equal(html.includes('id="dst-btn"'), matiere === 'Maths');
+  }
+  const fiche = matiere => appli('ficheCoursHtml')({ titre: 'T', matiere, resume: '', notions: [] }, []);
+  assert.ok(fiche('Maths').includes('id="dst-btn"') && !fiche('SVT').includes('id="dst-btn"'));
+  assert.match(appli('ficheDetailleeHtml')({ fiche: PIEGE, ficheSource: 'chapitre' }), /rédigé par une IA.*&lt;img/s);
+});
+
+test("un DST sur un chapitre s'appuie sur son cours approfondi", () => {
+  bacASable.state = { profile: { niveau: '5ème' }, chapitres: {}, lessons: [{ id: 'l1', matiere: 'SVT' }, { id: 'l2', matiere: 'Maths' }] };
+  appli('coursDuChapitre')(bacASable.state, 'Maths', appli('THEMES_MATHS')[0]).fiche = 'COURS LONG';
+  const { cours, chapitres } = appli('sourcesDevoir')();
+  assert.deepEqual([...cours.map(c => c.id)], ['l2']);
+  assert.equal(chapitres[0].fiche, 'COURS LONG');
+  assert.equal(chapitres[1].fiche, appli('THEMES_MATHS')[1].cours);
+});
