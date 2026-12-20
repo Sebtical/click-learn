@@ -183,6 +183,9 @@ function questionsChapitre(matiere, themeId, niveau = 'entrainement') {
   let questions = [];
   for (let essai = 0; essai < 5 && questions.length < NB_QUESTIONS_DEFI; essai++) {
     questions = questions.concat(questionsPourDefi(generateLocalQuiz(matiere, themeId, niveau, NB_QUESTIONS_DEFI)));
+    // Une même question (énoncé et choix) n'est posée qu'une fois
+    const vues = new Map(questions.map(q => [JSON.stringify([q.enonce, [...(q.choix || [])].sort()]), q]));
+    questions = [...vues.values()];
   }
   return questions.slice(0, NB_QUESTIONS_DEFI);
 }

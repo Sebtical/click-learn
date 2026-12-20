@@ -41,28 +41,35 @@ function cadrerPoints(points) {
   };
 }
 
+// Arrondit une coordonnée au dixième, pour un SVG plus court.
 const arrondiFig = v => Math.round(v * 10) / 10;
 
+// Enveloppe SVG d'une figure, avec sa description pour les lecteurs d'écran.
 function svgFigure(L, H, description, contenu) {
   return `<svg viewBox="0 0 ${arrondiFig(L)} ${arrondiFig(H)}" width="100%" style="max-width:${Math.round(Math.max(L, 260))}px" role="img" aria-label="Figure : ${description}">${contenu}</svg>`;
 }
 
+// Texte centré sur un point.
 function texteFigure(x, y, texte) {
   return `<text class="fig-text" x="${arrondiFig(x)}" y="${arrondiFig(y + 4.5)}" text-anchor="middle">${texte}</text>`;
 }
 
+// Segment entre deux points.
 function ligneFigure(a, b, classe = 'fig-axis', extra = '') {
   return `<line class="${classe}" x1="${arrondiFig(a.x)}" y1="${arrondiFig(a.y)}" x2="${arrondiFig(b.x)}" y2="${arrondiFig(b.y)}"${extra}/>`;
 }
 
+// Point marqué par un petit disque.
 function pointFigure(p) {
   return `<circle class="fig-point" cx="${arrondiFig(p.x)}" cy="${arrondiFig(p.y)}" r="3.5"/>`;
 }
 
-function polygoneFigure(pts) {
-  return `<polygon class="fig-shape" points="${pts.map(p => `${arrondiFig(p.x)},${arrondiFig(p.y)}`).join(' ')}"/>`;
+// Polygone fermé passant par les points.
+function polygoneFigure(pts, extra = '') {
+  return `<polygon class="fig-shape"${extra} points="${pts.map(p => `${arrondiFig(p.x)},${arrondiFig(p.y)}`).join(' ')}"/>`;
 }
 
+// Centre (moyenne) d'une liste de points.
 function centreDe(pts) {
   return { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
 }
@@ -157,7 +164,7 @@ const DESSINS_FIGURE = {
       const s = noms.indexOf(f.angleDroit);
       if (s < 0) return null;
       const c1 = longueurs[s], c2 = longueurs[(s + 2) % 3], hyp = longueurs[(s + 1) % 3];
-      if (Math.abs(c1 * c1 + c2 * c2 - hyp * hyp) > 1e-6 * hyp * hyp) return null;
+      if (Math.abs(c1 * c1 + c2 * c2 - hyp * hyp) > 0.01 * hyp * hyp) return null; // 1 % : longueurs arrondies acceptées (5 ; 5 ; 7,07)
       contenu += marqueAngle(pts[s], pts[(s + 1) % 3], pts[(s + 2) % 3], '', true);
     }
     return svgFigure(L, H, `triangle ${noms.join('')}`, contenu);
@@ -179,6 +186,7 @@ const DESSINS_FIGURE = {
       + texteFigure(h.x + 12 + `${fmtNum(f.hauteur)} ${unite}`.length * 3.2, (c.y + h.y) / 2 + 12, `${fmtNum(f.hauteur)} ${unite}`));
   },
 
+  // Rectangle avec sa longueur, sa largeur et ses quatre angles droits.
   rectangle(f, unite) {
     const noms = nomsPoints(f.noms, ['A', 'B', 'C', 'D']);
     if (!noms || !mesureValide(f.longueur) || !mesureValide(f.largeur) || Math.max(f.longueur / f.largeur, f.largeur / f.longueur) > 10) return null;
@@ -214,6 +222,7 @@ const DESSINS_FIGURE = {
     return svgFigure(L, H, `parallélogramme ${noms.join('')}`, contenu);
   },
 
+  // Cercle de centre O, avec son rayon ou son diamètre.
   cercle(f, unite) {
     if (!mesureValide(f.rayon) || !['rayon', 'diametre'].includes(f.affiche ?? 'rayon')) return null;
     const o = { x: 100, y: 90 }, r = 72, diametre = f.affiche === 'diametre';
@@ -244,12 +253,14 @@ const DESSINS_FIGURE = {
       + marqueAngle(B, vers(B, { x: 1, y: 0 }), vers(B, u), `${fmtNum(f.angle)}°`) + marqueAngle(s, vers(s, d1), vers(s, d2), '?'));
   },
 
+  // Pavé droit en perspective (dessin de figures-maths.js).
   pave(f, unite) {
     const { longueur: a, largeur: b, hauteur: h } = f;
     if (![a, b, h].every(v => mesureValide(v)) || Math.max(a, b, h) / Math.min(a, b, h) > 10) return null;
     return paveSVG(a, b, h, unite);
   },
 
+  // Cylindre avec son rayon et sa hauteur.
   cylindre(f, unite) {
     if (!mesureValide(f.rayon) || !mesureValide(f.hauteur)) return null;
     const rx = 58, ry = 16, x = 90, haut = 34, h = Math.min(130, Math.max(45, f.hauteur / f.rayon * 58)), bas = haut + h;
@@ -262,22 +273,23 @@ const DESSINS_FIGURE = {
   quadrillage(f, unite) {
     const { largeur: L, hauteur: H } = f;
     if (![L, H].every(v => Number.isInteger(v) && v >= 4 && v <= 16) || !Array.isArray(f.points) || !f.points.length || f.points.length > 12) return null;
-    const pas = 18, marge = 14, places = new Map();
+    // Cadre assez large pour la légende, même sur un quadrillage étroit
+    const pas = 18, marge = 14, cadre = Math.max(L * pas + 2 * marge, 200), gauche = (cadre - L * pas) / 2, places = new Map();
     for (const p of f.points) {
       if (!p || !/^[A-Z]'?$/.test(String(p.nom)) || places.has(p.nom) || ![p.x, p.y].every(Number.isInteger) || p.x < 0 || p.x > L || p.y < 0 || p.y > H) return null;
-      places.set(p.nom, { x: marge + p.x * pas, y: marge + (H - p.y) * pas });
+      places.set(p.nom, { x: gauche + p.x * pas, y: marge + (H - p.y) * pas });
     }
     const polygone = listeFigure(f.polygone), segments = Array.isArray(f.segments) ? f.segments : [];
     if (polygone.length && (polygone.length < 3 || polygone.some(n => !places.has(n)))) return null;
     if (segments.some(s => !Array.isArray(s) || s.length !== 2 || s.some(n => !places.has(n)))) return null;
     const grille = [];
-    for (let i = 0; i <= L; i++) grille.push(`M${marge + i * pas} ${marge}v${H * pas}`);
-    for (let i = 0; i <= H; i++) grille.push(`M${marge} ${marge + i * pas}h${L * pas}`);
+    for (let i = 0; i <= L; i++) grille.push(`M${gauche + i * pas} ${marge}v${H * pas}`);
+    for (let i = 0; i <= H; i++) grille.push(`M${gauche} ${marge + i * pas}h${L * pas}`);
     const centre = centreDe([...places.values()]);
-    return svgFigure(L * pas + 2 * marge, H * pas + 2 * marge + 20, 'figure sur quadrillage', `<path class="fig-grille" d="${grille.join('')}"/>`
-      + (polygone.length ? polygoneFigure(polygone.map(n => places.get(n))) : '') + segments.map(([a, b]) => ligneFigure(places.get(a), places.get(b))).join('')
+    return svgFigure(cadre, H * pas + 2 * marge + 30, 'figure sur quadrillage', `<path class="fig-grille" d="${grille.join('')}"/>`
+      + (polygone.length ? polygoneFigure(polygone.map(n => places.get(n)), ' style="fill:none"') : '') + segments.map(([a, b]) => ligneFigure(places.get(a), places.get(b))).join('')
       + [...places].map(([nom, p]) => { const e = ecarter(p, p.x === centre.x && p.y === centre.y ? { x: p.x - 1, y: p.y + 1 } : centre, 13); return pointFigure(p) + texteFigure(e.x, e.y, nom); }).join('')
-      + texteFigure(marge + L * pas / 2, marge + H * pas + 18, `1 carreau = 1 ${unite} de côté`));
+      + texteFigure(cadre / 2, marge + H * pas + 30, `1 carreau = 1 ${unite} de côté`));
   }
 };
 

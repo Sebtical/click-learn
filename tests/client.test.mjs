@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
-const SCRIPTS = ['storage', 'api', 'prompts', 'habillage', 'quizkit', 'figures-maths', 'figures-geometrie', 'generators-maths', 'generators-francais', 'localquiz', 'sync', 'parent', 'quiz', 'cours', 'carte', 'notifications', 'defis', 'devoirs'];
+const SCRIPTS = ['storage', 'api', 'prompts', 'habillage', 'quizkit', 'figures-maths', 'figures-geometrie', 'generators-maths', 'generators-francais', 'localquiz', 'sync', 'parent', 'quiz', 'cours', 'carte', 'notifications', 'defis', 'devoirs', 'impression'];
 const bacASable = vm.createContext({
   console, setTimeout, atob,
   navigator: {}, // navigateur sans service worker : comme Safari quand l'appli n'est pas installée
@@ -1004,7 +1004,7 @@ test("l'écran de reprise ne montre que les questions ratées, avec leur piste e
   assert.ok(consigne.includes('E2Q1') && !consigne.includes('Calcule C.') && consigne.includes('Donc 40 m²'));
 });
 
-// ── Corrections de la relecture du 2026-12-20 ──
+// ── Devoirs blancs et figures : cas limites ──
 test("copie en partie illisible : aucun corrigé n'est montré tant que la note est provisoire", () => {
   const devoir = { id: 'd4', duree: 30, ...appli('validerSujet')(sujetType()) };
   const correction = appli('validerCorrection')(corrigeType(8, 0, { lisible: false }), devoir.exercices);
@@ -1071,4 +1071,143 @@ test("une figure n'affiche jamais la mesure cherchée, et l'étiquette d'un angl
   const plat = figure({ type: 'triangle', angles: [25, 25, 130], affiche: ['B'] });
   const sommetB = Number(plat.match(/points="[^ ]+ ([\d.]+),/)[1]), etiquette = Number(plat.match(/x="([\d.]+)"[^>]*>25°/)[1]);
   assert.ok(sommetB - etiquette >= 60, `étiquette à ${sommetB - etiquette} du sommet`);
+});
+
+// ── Impression d'un devoir blanc ──
+const largeurTest = (texte, taille) => texte.length * taille * 0.5; // mesure simple, sans navigateur
+
+test('le sujet imprimé tient dans la feuille et ne contient jamais le corrigé', () => {
+  const s = sujetType();
+  s.exercices[0].enonce = '## Situation\n- **Soit** ABC ' + 'un triangle '.repeat(40) + 'x'.repeat(300);
+  const devoir = { id: 'd5', duree: 55, ...appli('validerSujet')(s), correction: null };
+  const pages = appli('mettreEnPage')(devoir, largeurTest), F = appli('FEUILLE');
+  const textes = pages.flat().filter(e => e.texte);
+  for (const e of textes) assert.ok(e.x >= F.marge && e.x + largeurTest(e.texte, e.taille) <= F.largeur - F.marge + 1 && e.y <= F.hauteur - F.marge + 10, e.texte);
+  const tout = textes.map(e => e.texte).join(' ');
+  assert.ok(tout.includes('Calcule C.') && tout.includes('(8\u00a0pts)') && tout.includes('Exercice 2'));
+  assert.ok(!/Donc 40|60°|\*\*|##/.test(tout));
+  assert.equal(pages.flat().filter(e => e.svg).length, 1);
+});
+
+test('un long sujet passe sur plusieurs pages, sans titre d\'exercice seul en bas ni figure coupée', () => {
+  const F = appli('FEUILLE'), bas = F.hauteur - F.marge - appli('FEUILLE_PIED');
+  for (let n = 1; n <= 25; n++) { // remplissage variable : le saut de page tombe partout
+    const s = sujetType();
+    s.exercices[0].enonce = Array.from({ length: n }, (_, i) => `Ligne ${i}`).join('\n');
+    s.exercices = [...s.exercices, ...structuredClone(s.exercices)];
+    const pages = appli('mettreEnPage')({ id: 'd', duree: 55, ...appli('validerSujet')(s) }, largeurTest);
+    for (const page of pages) {
+      const contenu = page.slice(0, -1); // sans le pied de page
+      assert.ok(contenu.length && !/^Exercice/.test(contenu.at(-1).texte ?? ''), `n=${n}`);
+      for (const e of contenu) assert.ok((e.svg ? e.y + e.hauteur : e.y) <= bas, `n=${n}`);
+    }
+    assert.match(pages.at(-1).at(-1).texte, new RegExp(`page ${pages.length} / ${pages.length}`));
+  }
+});
+
+test('le PDF a une page par image et une table de positions exacte', () => {
+  const jpeg = Uint8Array.from([255, 216, 10, 13, 0, 200, 255, 217]);
+  const pdf = Buffer.from(appli('pdfDepuisImages')([{ jpeg, largeur: 2, hauteur: 3 }, { jpeg, largeur: 2, hauteur: 3 }])).toString('latin1');
+  assert.ok(pdf.startsWith('%PDF-1.4') && pdf.endsWith('%%EOF\n') && pdf.includes('/Count 2'));
+  assert.equal(pdf.split(Buffer.from(jpeg).toString('latin1')).length, 3, 'images intactes');
+  const table = Number(pdf.match(/startxref\n(\d+)/)[1]);
+  assert.equal(pdf.slice(table, table + 4), 'xref');
+  const positions = [...pdf.slice(table).matchAll(/(\d{10}) 00000 n /g)].map(m => Number(m[1]));
+  assert.equal(positions.length, 8);
+  positions.forEach((p, i) => assert.ok(pdf.slice(p).startsWith(`${i + 1} 0 obj`)));
+});
+
+test('le sujet suit le plan d\'un contrôle classique, sur 20 points pour chaque durée', () => {
+  const plans = appli('PLANS_DEVOIR'), cours = [{ titre: 'Aires', resume: 'r', notions: ['aire'] }];
+  for (const duree of appli('DUREES_DEVOIR')) {
+    assert.equal(plans[duree].reduce((s, e) => s + e.points, 0), 20);
+    const consigne = appli('devoirPrompt')('5ème', cours, duree, 'entrainement');
+    for (const e of plans[duree]) assert.ok(consigne.includes(`(${e.points} points) ${e.contenu}`));
+    assert.ok(consigne.includes('sans calculatrice') && !consigne.includes('undefined'));
+  }
+});
+
+test('un barème proche de 20 est ajusté, un barème trop loin est refusé avant la relecture', async () => {
+  const avec = points => { const s = sujetType(); s.exercices[1].questions[0].points = points; return s; };
+  const ajuster = s => appli('ajusterBareme')(appli('validerSujet')(s));
+  for (const p of [11.5, 12, 14]) assert.equal(appli('totalDevoir')(ajuster(avec(p)).exercices), 20);
+  assert.equal(ajuster(avec(15)), null);
+  assert.equal(ajuster(avec(5)), null);
+  // Trop loin : pas d'appel de relecture, et le défaut est signalé au second essai
+  const demandes = [], reponses = [avec(5), sujetType(), { ok: true }];
+  bacASable.state = { accessCode: 'c', profile: { niveau: '5ème' } };
+  bacASable.fetch = async (url, o) => { demandes.push(JSON.parse(o.body).messages[0].content); return new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(reponses.shift()) }] })); };
+  const sujet = await appli('creerSujet')([{ titre: 't', resume: 'r', notions: [] }], 55, 'entrainement');
+  assert.equal(sujet.titre, 'Triangles');
+  assert.equal(demandes.length, 3);
+  assert.ok(demandes[1].includes('13 points au lieu de 20') && demandes[2].includes('prévu pour 55 minutes'));
+});
+
+test('une question illisible ou absente de la reprise ne livre ni étapes ni corrigé', () => {
+  const devoir = devoirCorrige(3, 5), solution = { etapes: ['donc 60°'], progres: 'p 60°', conseil: 'c 60°' };
+  const r = appli('validerReprise')({ questions: [{ id: 'E1Q1', lisible: false, ...solution }, { id: 'E2Q1', lu: 'non refait', statut: 'a-revoir', ...solution }] }, ['E1Q1', 'E2Q1']);
+  assert.equal(r.questions[1].statut, 'non-refait');
+  devoir.reprise = r;
+  assert.deepEqual([...appli('resteARefaire')(devoir, devoir.correction)], ['E1Q1', 'E2Q1']);
+  assert.ok(!/60°|Donc 40/.test(appli('correctionDevoirHtml')(devoir, devoir.correction).replace(/<svg.*?<\/svg>/gs, '')));
+});
+
+test("une réponse illisible n'est pas comptée comme une erreur dans le suivi", () => {
+  const devoir = { id: 'd', ...appli('validerSujet')(sujetType()) };
+  const t = appli('tentativesDevoir')(devoir, appli('validerCorrection')(corrigeType(8, 0, { lisible: false }), devoir.exercices), '2026-12-20');
+  assert.deepEqual([...t.map(x => x.bonneReponse)], ['60°']);
+});
+
+test('copie rendue : note provisoire gardée, un seul envoi à la fois, première note conservée', async () => {
+  const origine = { ecran: bacASable.ecranPhotosCopie, fetch: bacASable.fetch };
+  let ecran, appels = 0, repondre;
+  bacASable.ecranPhotosCopie = options => { ecran = options; };
+  bacASable.state = { accessCode: 'c', profile: { niveau: '5ème' }, attempts: [], lessons: [], role: null };
+  bacASable.fetch = () => { appels++; return new Promise(r => { repondre = c => r(new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(c) }] }))); }); };
+  try {
+    const devoir = { id: 'd6', ...appli('validerSujet')(sujetType()), correction: null };
+    appli('renderCopie')(devoir);
+    // Copie en partie illisible : la correction payée reste dans le devoir, rien dans le suivi
+    let envoi = ecran.envoyer([]);
+    await assert.rejects(ecran.envoyer([]), /déjà en cours/);
+    repondre(corrigeType(8, 0, { lisible: false }));
+    await envoi;
+    assert.ok(devoir.correctionProvisoire && !devoir.correction && bacASable.state.attempts.length === 0);
+    // Nouvelle photo lisible : la note est enregistrée ; un envoi de plus ne paie ni ne change rien
+    envoi = ecran.envoyer([]);
+    repondre(corrigeType(8, 4));
+    await envoi;
+    await ecran.envoyer([]);
+    assert.deepEqual([devoir.correction.note, 'correctionProvisoire' in devoir, bacASable.state.attempts.length, appels], [12, false, 2, 2]);
+  } finally {
+    bacASable.ecranPhotosCopie = origine.ecran;
+    bacASable.fetch = origine.fetch;
+  }
+});
+
+test("la piste ne doit pas donner la réponse, et le correcteur d'une question ouverte connaît la figure", () => {
+  const devoir = { id: 'd', ...appli('validerSujet')(sujetType()) };
+  assert.match(appli('correctionDevoirPrompt')('5ème', devoir), /"commentaire".*JAMAIS le résultat/);
+  const q = appli('questionDepuisIA')({ type: 'ouverte', enonce: 'Explique.', figure: { type: 'triangle', angles: [70, 50, 60] } });
+  assert.ok(appli('gradingPrompt')('5ème', 'Maths', null, q, 'r').includes('[70,50,60]'));
+});
+
+test('figures : carreaux visibles dans le polygone, textes dans le cadre, triangle rectangle arrondi accepté', () => {
+  const figure = appli('figureGeometrie');
+  const petit = figure({ type: 'quadrillage', largeur: 4, hauteur: 4, points: [{ nom: 'A', x: 0, y: 0 }, { nom: 'B', x: 4, y: 0 }, { nom: 'C', x: 0, y: 4 }], polygone: ['A', 'B', 'C'] });
+  assert.ok(/<polygon[^>]*fill:none/.test(petit) && Number(petit.match(/viewBox="0 0 ([\d.]+)/)[1]) >= 190);
+  const pave = figure({ type: 'pave', longueur: 8, largeur: 5, hauteur: 1.25 });
+  const hauteur = pave.match(/x="([\d.-]+)"[^>]*text-anchor="end">([^<]+)/);
+  assert.ok(Number(hauteur[1]) - hauteur[2].length * 7.5 >= 0, 'hauteur du pavé entière');
+  assert.ok(figure({ type: 'triangle', cotes: [5, 5, 7.07], angleDroit: 'B' }));
+  assert.equal(figure({ type: 'triangle', cotes: [5, 5, 7.3], angleDroit: 'B' }), null);
+});
+
+test('un défi ne pose jamais deux fois la même question', () => {
+  const chapitres = appli('chapitresPourDefi')();
+  assert.ok(chapitres.length >= 5 && !chapitres.some(c => c.theme.id === 'paralleles'));
+  for (const c of chapitres) for (const niveau of ['decouverte', 'entrainement', 'defi']) {
+    const cles = appli('questionsChapitre')(c.matiere, c.theme.id, niveau).map(q => JSON.stringify([q.enonce, [...(q.choix || [])].sort()]));
+    assert.equal(new Set(cles).size, cles.length, c.theme.id);
+  }
 });

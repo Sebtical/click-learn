@@ -25,7 +25,7 @@ function paveSVG(L, l, h, unit) {
   const scale = Math.min(160 / L, 90 / h, 14);
   const w = L * scale, H = h * scale;
   const dx = Math.min(l * scale * 0.6, 50), dy = Math.min(l * scale * 0.45, 36);
-  const x = 50, y = 12 + dy;
+  const x = Math.max(50, 14 + `${fmtNum(h)} ${unit}`.length * 7.5), y = 12 + dy; // marge selon la longueur de la hauteur écrite à gauche
   return `<svg viewBox="0 0 ${x + w + dx + 70} ${y + H + 34}" width="100%" style="max-width:280px" role="img" aria-label="Pavé droit de ${L} ${unit} sur ${l} ${unit} sur ${h} ${unit}">
     <path class="fig-shape" d="M${x} ${y} h${w} v${H} h${-w}z"/>
     <path class="fig-shape" d="M${x} ${y} l${dx} ${-dy} h${w} l${-dx} ${dy}z"/>

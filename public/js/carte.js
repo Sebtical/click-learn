@@ -268,9 +268,7 @@ function carteMentaleHtml(carte) {
 // Nom du fichier image : « carte-mentale-titre-du-cours.png », sans accents ni caractères spéciaux.
 // (L'export lui-même, canvas et partage, ne se vérifie que dans un vrai navigateur.)
 function nomFichierCarte(titre) {
-  const simple = String(titre ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  return `carte-mentale-${simple || 'cours'}.png`;
+  return `carte-mentale-${nomSimple(titre) || 'cours'}.png`;
 }
 
 // Bloc de définitions qui embarque la police manuscrite dans le SVG : une image ne peut pas charger
@@ -347,11 +345,22 @@ function brancherExportCarte(carte, titre) {
 
 // Enregistre la carte en image (disposition affichée à l'écran) : menu de partage du téléphone
 // (« Enregistrer l'image »), sinon téléchargement. images : résultat de preparerImagesCarte.
-async function enregistrerCarteImage(images, titre) {
+function enregistrerCarteImage(images, titre) {
   const etoile = window.matchMedia('(min-width: 640px), (orientation: landscape)').matches;
-  const blob = etoile ? images.etoile : images.pile;
-  const nom = nomFichierCarte(titre);
-  const fichier = new File([blob], nom, { type: 'image/png' });
+  return partagerFichier(etoile ? images.etoile : images.pile, nomFichierCarte(titre), titre);
+}
+
+// ── Partage d'un fichier (image d'une carte, PDF d'un devoir) ──
+
+// Titre réduit à des lettres, chiffres et tirets, pour un nom de fichier ; vide si rien n'est utilisable.
+function nomSimple(titre) {
+  return String(titre ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+// Ouvre le menu de partage du téléphone avec ce fichier, sinon le télécharge ; renvoie le mode utilisé.
+async function partagerFichier(blob, nom, titre) {
+  const fichier = new File([blob], nom, { type: blob.type });
   if (navigator.canShare?.({ files: [fichier] })) {
     await navigator.share({ files: [fichier], title: titre }); // aucun « await » avant : le toucher reste valable
     return 'partage';

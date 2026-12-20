@@ -3,13 +3,14 @@
 // Règle dure : tout texte venant de l'IA passe par echapperHtml ou texteRicheHtml.
 
 // ── Réglages ──
-const DUREES_DEVOIR = [30, 55];       // minutes
+const DUREES_DEVOIR = [30, 55];       // minutes ; chaque durée a son plan dans PLANS_DEVOIR (prompts.js)
+const ECART_BAREME_MAX = 2;           // points : au-delà, un barème qui ne fait pas 20 est refusé
 const MAX_SOURCES_DEVOIR = 3;         // cours ou chapitres par devoir
 const MAX_PHOTOS_COPIE = 6;
 const CRITERES_DEVOIR = [['raisonnement', 'Raisonnement'], ['calcul', 'Calcul'], ['redaction', 'Rédaction']];
 const NIVEAUX_CRITERE = { ok: '✓', partiel: '~', 'a-revoir': 'à revoir' };
 // Deuxième essai sur les questions ratées : il ne change pas la note, il sert à apprendre.
-const STATUTS_REPRISE = { reussi: '✅ Réussi cette fois', progres: '🟡 En progrès', 'a-revoir': '🔴 Encore à revoir' };
+const STATUTS_REPRISE = { reussi: '✅ Réussi cette fois', progres: '🟡 En progrès', 'a-revoir': '🔴 Encore à revoir', 'non-refait': '⚪ Pas encore refaite' };
 
 // ── Contrôle de ce que renvoie l'IA (fonctions pures, testées) ──
 
@@ -18,6 +19,7 @@ function idQuestionDevoir(i, j) {
   return `E${i + 1}Q${j + 1}`;
 }
 
+// Arrondit un nombre de points au demi-point le plus proche.
 const demiPoint = v => Math.round(v * 2) / 2;
 
 // Remet en forme un sujet ; null s'il est inutilisable (exercice vide, barème absent, figure impossible).
@@ -38,6 +40,19 @@ function validerSujet(objet) {
 // Total du barème (20 en principe ; la note est ramenée sur 20 sinon).
 function totalDevoir(exercices) {
   return exercices.flatMap(ex => ex.questions).reduce((s, q) => s + q.points, 0);
+}
+
+// Ramène le total à 20 quand l'IA s'est trompée de peu : l'écart va à la question qui a le plus de points.
+// null si l'écart est trop grand : le barème n'aurait plus de sens.
+function ajusterBareme(sujet) {
+  const ecart = 20 - totalDevoir(sujet.exercices);
+  if (Math.abs(ecart) > ECART_BAREME_MAX) return null;
+  if (ecart) {
+    const plusForte = sujet.exercices.flatMap(ex => ex.questions).reduce((a, b) => (b.points > a.points ? b : a));
+    if (plusForte.points + ecart <= 0) return null;
+    plusForte.points += ecart;
+  }
+  return sujet;
 }
 
 // Remet en forme une correction : une entrée par question du sujet, points bornés au barème.
@@ -71,10 +86,15 @@ function questionsARefaire(devoir, correction) {
   })).filter(Boolean);
 }
 
+// Une question est vraiment refaite si elle est sur la copie et lisible.
+function questionRefaite(r) {
+  return r.lisible && r.statut !== 'non-refait';
+}
+
 // Questions encore à refaire : celles dont aucune reprise lisible n'a été reçue ; aucune si l'élève a demandé le corrigé.
 function resteARefaire(devoir, correction) {
   if (devoir.debloque) return [];
-  const refaites = (devoir.reprise?.questions || []).filter(q => q.lisible).map(q => q.id);
+  const refaites = (devoir.reprise?.questions || []).filter(questionRefaite).map(q => q.id);
   return questionsARefaire(devoir, correction).filter(id => !refaites.includes(id));
 }
 
@@ -97,14 +117,15 @@ function validerReprise(objet, ids) {
   for (const id of ids) {
     const r = recues.get(id);
     if (!r) return null;
-    const lisible = r.lisible !== false;
-    questions.push({
-      id, lu: texte(r.lu), lisible,
-      statut: lisible && Object.hasOwn(STATUTS_REPRISE, r.statut) ? r.statut : null,
-      progres: texte(r.progres),
-      etapes: (Array.isArray(r.etapes) ? r.etapes : []).map(texte).filter(Boolean).slice(0, 6),
-      conseil: texte(r.conseil)
-    });
+    const q = { id, lu: texte(r.lu), lisible: r.lisible !== false, statut: null, progres: '', etapes: [], conseil: '' };
+    if (q.lisible) q.statut = /^non refait/i.test(q.lu) ? 'non-refait' : Object.hasOwn(STATUTS_REPRISE, r.statut) ? r.statut : null;
+    // Le retour contient la solution : il n'est gardé que pour une question vraiment refaite
+    if (questionRefaite(q)) {
+      q.progres = texte(r.progres);
+      q.etapes = (Array.isArray(r.etapes) ? r.etapes : []).map(texte).filter(Boolean).slice(0, 6);
+      q.conseil = texte(r.conseil);
+    }
+    questions.push(q);
   }
   return { questions, bilan: texte(objet.bilan) };
 }
@@ -115,15 +136,16 @@ function fusionnerReprise(ancienne, nouvelle) {
   return { ...nouvelle, questions: [...(ancienne?.questions || []).filter(q => !ids.includes(q.id)), ...nouvelle.questions] };
 }
 
-// Réponses enregistrées pour le suivi (espace parent) : une par question, juste si tous les points sont obtenus.
+// Réponses enregistrées pour le suivi (espace parent) : une par question lue, juste si tous les points sont obtenus.
+// Une question illisible n'a pas été évaluée : elle ne compte pas comme une erreur.
 function tentativesDevoir(devoir, correction, date) {
   return devoir.exercices.flatMap((ex, i) => ex.questions.map((q, j) => {
     const c = correction.questions.find(x => x.id === idQuestionDevoir(i, j));
-    return {
+    return c.lisible && {
       id: uid(), quizId: devoir.id, questionId: null, subject: 'Maths', theme: devoir.theme || null, notion: q.notion, type: 'devoir',
       correct: c.points >= q.points, date, enonce: `${ex.enonce} ${q.texte}`.trim(), reponseDonnee: c.lu, bonneReponse: q.corrige
     };
-  }));
+  })).filter(Boolean);
 }
 
 // ── Échanges avec l'IA ──
@@ -141,9 +163,11 @@ async function creerSujet(sources, duree, difficulte) {
       if (!(err instanceof SyntaxError)) throw err; // panne ou refus : inutile d'insister
     }
     if (!sujet) { problemes = ['format JSON non respecté, ou figure aux mesures impossibles']; continue; }
+    // Barème vérifié avant la relecture : inutile de payer un second appel pour un sujet à refaire
+    if (!ajusterBareme(sujet)) { problemes = [`le total du barème fait ${fmtNum(totalDevoir(sujet.exercices))} points au lieu de 20`]; continue; }
     let controle = null;
     try {
-      controle = await callClaudeJSON(state.accessCode, controleDevoirPrompt(state.profile.niveau, sujet), { ...options, maxTokens: 2000 });
+      controle = await callClaudeJSON(state.accessCode, controleDevoirPrompt(state.profile.niveau, sujet, duree), { ...options, maxTokens: 2000 });
     } catch (err) {
       if (!(err instanceof SyntaxError)) throw err; // relecture illisible : le sujet n'est pas validé, on en refait un
     }
@@ -155,8 +179,14 @@ async function creerSujet(sources, duree, difficulte) {
 
 // ── Gabarits ──
 
+// Points d'une question ou d'un exercice : « (2 pts) », à l'écran comme sur le sujet imprimé.
+function textePoints(points) {
+  return `(${fmtNum(points)}\u00a0pt${points >= 2 ? 's' : ''})`;
+}
+
+// Points mis en forme pour l'écran.
 function pointsHtml(points) {
-  return `<span class="devoir-points">(${fmtNum(points)} pt${points >= 2 ? 's' : ''})</span>`;
+  return `<span class="devoir-points">${textePoints(points)}</span>`;
 }
 
 // Un exercice : énoncé, figure, questions ; « suite » ajoute du contenu sous chaque question (correction).
@@ -174,7 +204,7 @@ function exerciceHtml(ex, i, suite = () => '') {
 function sujetHtml(devoir) {
   return `
     ${enTete(echapperHtml(devoir.titre), `Maths · ${devoir.duree} min · noté sur 20`, 'Maths')}
-    <p class="hint">Fais ce devoir sur une feuille, sans ton cours. Écris le numéro de chaque question, montre tes calculs et termine par une phrase.</p>
+    <p class="hint">Fais ce devoir sur une feuille, sans ton cours ni calculatrice. Écris le numéro de chaque question, montre tes calculs et termine par une phrase.</p>
     ${devoir.exercices.map((ex, i) => exerciceHtml(ex, i)).join('')}`;
 }
 
@@ -240,7 +270,7 @@ function correctionDevoirHtml(devoir, correction) {
 
 // Liste des devoirs, du plus récent au plus ancien.
 function renderDevoirs() {
-  const etat = d => d.correction ? `${fmtNum(d.correction.note)} / 20${repriseProposee(d) ? ' · erreurs à refaire' : ''}` : d.commenceLe ? 'À rendre' : 'À faire';
+  const etat = d => d.correction ? `${fmtNum(d.correction.note)} / 20${repriseProposee(d) ? ' · erreurs à refaire' : ''}` : d.correctionProvisoire ? 'Note provisoire' : d.commenceLe ? 'À rendre' : 'À faire';
   app.innerHTML = `
     <div class="card card-wide">
       ${enTete('Devoirs blancs', 'Entraîne-toi comme en classe.', 'Maths')}
@@ -255,8 +285,9 @@ function renderDevoirs() {
   document.getElementById('back-home').addEventListener('click', renderHome);
 }
 
+// Ouvre un devoir de la liste : sa correction (même provisoire) s'il est corrigé, le sujet sinon.
 function ouvrirDevoir(devoir) {
-  if (devoir.correction) renderCorrectionDevoir(devoir);
+  if (devoir.correction || devoir.correctionProvisoire) renderCorrectionDevoir(devoir);
   else renderSujet(devoir);
 }
 
@@ -293,6 +324,7 @@ function renderNouveauDevoir() {
   };
   coches.forEach(c => c.addEventListener('change', actualiser));
   document.getElementById('devoir-annuler').addEventListener('click', renderDevoirs);
+  // Création du sujet : écran figé pendant l'attente, puis sujet enregistré et affiché
   creer.addEventListener('click', async () => {
     const choisies = coches.filter(c => c.checked).map(c => sources[Number(c.value)]);
     const duree = Number(document.getElementById('devoir-duree').value), difficulte = document.getElementById('devoir-niveau').value;
@@ -330,8 +362,11 @@ function renderSujet(devoir) {
         <button id="devoir-rendre" ${debut ? '' : 'class="secondary"'}>📷 J'ai fini, je rends ma copie</button>
         <button id="devoir-retour" class="secondary">Retour</button>
       </div>
+      <button id="devoir-imprimer" class="secondary wide" disabled>🖨️ Imprimer le sujet</button>
+      <p id="devoir-imprimer-info" class="subtitle" role="status">Dans le menu qui s'ouvre, choisis « Imprimer ».</p>
       <button id="devoir-supprimer" class="link">Supprimer ce devoir</button>
     </div>`;
+  brancherImpression(devoir);
   document.getElementById('devoir-commencer')?.addEventListener('click', () => {
     devoir.commenceLe = new Date().toISOString();
     saveState(state);
@@ -367,6 +402,7 @@ function ecranPhotosCopie({ titre, avant = '', libelle, retour, attente, envoyer
     </div>`;
   const bouton = document.getElementById('analyze-btn'), erreur = document.getElementById('capture-error'), info = document.getElementById('copie-info');
 
+  // Ajout de photos, dans la limite du nombre de pages
   document.getElementById('copie-photo').addEventListener('change', e => {
     const nouveaux = Array.from(e.target.files || []);
     const gardes = nouveaux.slice(0, MAX_PHOTOS_COPIE - fichiers.length);
@@ -378,6 +414,7 @@ function ecranPhotosCopie({ titre, avant = '', libelle, retour, attente, envoyer
     updatePhotoPreview(fichiers, urls);
   });
   document.getElementById('cancel-btn').addEventListener('click', () => { revokePreviewUrls(urls); retour(); });
+  // Envoi : photos réduites, appel à l'IA, puis écran suivant ; en cas d'erreur, les photos sont gardées
   bouton.addEventListener('click', async () => {
     erreur.textContent = '';
     bouton.disabled = true;
@@ -403,19 +440,33 @@ function ecranPhotosCopie({ titre, avant = '', libelle, retour, attente, envoyer
   });
 }
 
+// Un seul envoi à la fois par devoir : un second, lancé après « Retour », serait payé pour rien.
+const envoisDevoir = new Set();
+async function unSeulEnvoi(devoir, action) {
+  if (envoisDevoir.has(devoir.id)) throw new Error('ta copie est déjà en cours de lecture, le résultat arrivera dans « Mes devoirs »');
+  envoisDevoir.add(devoir.id);
+  try {
+    return await action();
+  } finally {
+    envoisDevoir.delete(devoir.id);
+  }
+}
+
 // Rendu de la copie : correction notée sur 20.
 function renderCopie(devoir) {
   ecranPhotosCopie({
     titre: 'Rends ta copie', avant: `<p class="subtitle">${echapperHtml(devoir.titre)}</p>`, libelle: 'Corriger ma copie',
     retour: () => renderSujet(devoir), attente: 'Je lis ta copie question par question. Garde l\'écran allumé.',
-    envoyer: async contenu => {
+    envoyer: contenu => unSeulEnvoi(devoir, async () => {
+      if (devoir.correction) return () => renderCorrectionDevoir(devoir); // corrigé entre-temps par un premier envoi
       const reponse = await callClaudeJSON(state.accessCode, contenu, { system: correctionDevoirPrompt(state.profile.niveau, devoir), maxTokens: 6000, tache: 'devoir' });
       const correction = validerCorrection(reponse, devoir.exercices);
       if (!correction) throw new Error('la correction est incomplète, réessaie');
-      // Une réponse illisible laisse la note provisoire : rien n'est enregistré tant que l'élève n'a pas choisi
+      // Une réponse illisible laisse la note provisoire : gardée, mais rien ne part dans le suivi sans le choix de l'élève
       if (correction.questions.every(q => q.lisible)) enregistrerCorrection(devoir, correction);
-      return () => renderCorrectionDevoir(devoir, correction);
-    }
+      else { devoir.correctionProvisoire = correction; saveState(state); }
+      return () => renderCorrectionDevoir(devoir);
+    })
   });
 }
 
@@ -430,14 +481,15 @@ function renderReprise(devoir) {
       ${repriseSujetHtml(devoir)}`,
     libelle: 'Envoyer mes corrections',
     retour: () => renderCorrectionDevoir(devoir), attente: 'Je regarde ce que tu as corrigé. Garde l\'écran allumé.',
-    envoyer: async contenu => {
+    envoyer: contenu => unSeulEnvoi(devoir, async () => {
+      if (!resteARefaire(devoir, devoir.correction).length) return () => renderCorrectionDevoir(devoir); // déjà reçu
       const reponse = await callClaudeJSON(state.accessCode, contenu, { system: repriseDevoirPrompt(state.profile.niveau, devoir, ids), maxTokens: 6000, tache: 'devoir' });
       const reprise = validerReprise(reponse, ids);
       if (!reprise) throw new Error('le retour est incomplet, réessaie');
       devoir.reprise = { ...fusionnerReprise(devoir.reprise, reprise), date: new Date().toISOString() };
       saveState(state);
       return () => renderCorrectionDevoir(devoir);
-    }
+    })
   });
 }
 
@@ -445,12 +497,16 @@ function renderReprise(devoir) {
 function enregistrerCorrection(devoir, correction) {
   if (devoir.correction) return;
   devoir.correction = correction;
+  delete devoir.correctionProvisoire;
   state.attempts.push(...tentativesDevoir(devoir, correction, new Date().toISOString()));
   enregistrerEtPartager();
 }
 
-function renderCorrectionDevoir(devoir, correction = devoir.correction) {
+// Écran de correction ; tant que l'élève n'a pas gardé la note, c'est la correction provisoire qui s'affiche.
+function renderCorrectionDevoir(devoir) {
+  const correction = devoir.correction || devoir.correctionProvisoire;
   const provisoire = !devoir.correction;
+  // Boutons selon l'état : note provisoire, erreurs à refaire, ou devoir terminé
   const aReprendre = !provisoire && repriseProposee(devoir);
   app.innerHTML = `
     <div class="card card-wide">
@@ -463,6 +519,7 @@ function renderCorrectionDevoir(devoir, correction = devoir.correction) {
       </div>
     </div>`;
   window.scrollTo(0, 0);
+  // Branchement des boutons présents
   document.getElementById('copie-reprendre')?.addEventListener('click', () => renderCopie(devoir));
   document.getElementById('copie-garder')?.addEventListener('click', () => { enregistrerCorrection(devoir, correction); renderCorrectionDevoir(devoir); });
   document.getElementById('reprise-btn')?.addEventListener('click', () => renderReprise(devoir));

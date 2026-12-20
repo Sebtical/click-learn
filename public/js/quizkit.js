@@ -115,7 +115,7 @@ function questionDepuisIA(q) {
   if (figure) {
     const fig = figureGeometrie(figure);
     const question = fig && questionDepuisIA(reste);
-    return question ? { ...question, fig } : null;
+    return question ? { ...question, fig, figureDecrite: figure } : null; // description gardée pour corriger une question ouverte
   }
   if (reste.type !== 'fraction') return { id: uid(), ...reste };
   if (!estFractionIA(reste.numerateur, reste.denominateur)) return null;
